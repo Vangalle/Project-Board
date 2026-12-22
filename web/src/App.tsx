@@ -1,0 +1,601 @@
+import React, { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  Cpu,
+  FolderTree,
+  Kanban,
+  Layers,
+  MessageSquare,
+  RefreshCw,
+  Sparkles,
+  Terminal,
+  Zap,
+} from 'lucide-react';
+import { api } from './api';
+import { AgentControlPanel } from './components/AgentControlPanel';
+import { CommsPanel } from './components/CommsPanel';
+import { KanbanView } from './components/KanbanView';
+import { MarvelTimelineView } from './components/MarvelTimelineView';
+import { CreateGoalModal, CreateTaskModal, PromptInspectModal } from './components/Modals';
+import { SwimlaneView } from './components/SwimlaneView';
+import { TaskDrawer } from './components/TaskDrawer';
+import { TreeGraphView } from './components/TreeGraphView';
+import { useBoardData } from './hooks/useBoardData';
+import type {
+  G4Palette,
+  SwimlaneGroupBy,
+  Task,
+  TaskStatus,
+  ViewTab,
+} from './types';
+import { G4_PALETTES } from './utils/format';
+
+const PALETTE_ORDER: G4Palette[] = ['braun', 'amber', 'titanium', 'light'];
+
+const NAV_TABS: {
+  id: ViewTab;
+  code: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { id: 'kanban', code: '01', label: '看板', icon: Kanban },
+  { id: 'swimlanes', code: '02', label: '泳道', icon: Layers },
+  { id: 'timeline', code: '03', label: '时间线', icon: Sparkles },
+  { id: 'tree', code: '04', label: '目标树图', icon: FolderTree },
+  { id: 'comms', code: '05', label: '协作消息', icon: MessageSquare },
+  { id: 'agents', code: '06', label: 'AGENT 控制台', icon: Cpu },
+];
+
+function getInitialPalette(): G4Palette {
+  const q = new URLSearchParams(window.location.search).get('palette');
+  if (q === 'braun' || q === 'amber' || q === 'titanium' || q === 'light') return q;
+  return 'braun';
+}
+
+export default function App() {
+  const board = useBoardData();
+  const [palette, setPalette] = useState<G4Palette>(getInitialPalette);
+  const [activeTab, setActiveTab] = useState<ViewTab>('kanban');
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [showCreateTask, setShowCreateTask] = useState(false);
+  const [presetGoalId, setPresetGoalId] = useState<string | undefined>(undefined);
+  const [showCreateGoal, setShowCreateGoal] = useState(false);
+  const [showPromptModal, setShowPromptModal] = useState(false);
+  const [showGoalPanel, setShowGoalPanel] = useState(false);
+
+  const cfg = G4_PALETTES[palette];
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('edition');
+    url.searchParams.set('palette', palette);
+    window.history.replaceState({}, '', url.toString());
+  }, [palette]);
+
+  // Global keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === 'Escape') {
+        setSelectedTaskId(null);
+        setShowCreateTask(false);
+        setShowCreateGoal(false);
+        setShowPromptModal(false);
+        return;
+      }
+      if (e.key >= '1' && e.key <= '6') {
+        const idx = Number(e.key) - 1;
+        if (NAV_TABS[idx]) setActiveTab(NAV_TABS[idx].id);
+        return;
+      }
+      if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        setShowCreateTask(true);
+      } else if (e.key === 'g' || e.key === 'G') {
+        e.preventDefault();
+        setShowCreateGoal(true);
+      } else if (e.key === 'p' || e.key === 'P') {
+        e.preventDefault();
+        setShowPromptModal((v) => !v);
+      } else if (e.key === 'r' || e.key === 'R') {
+        void api.reload().then(board.refreshAll);
+      } else if (e.key === ']') {
+        setPalette((cur) => PALETTE_ORDER[(PALETTE_ORDER.indexOf(cur) + 1) % PALETTE_ORDER.length]);
+      } else if (e.key === '[') {
+        setPalette((cur) => PALETTE_ORDER[(PALETTE_ORDER.indexOf(cur) + PALETTE_ORDER.length - 1) % PALETTE_ORDER.length]);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [board.refreshAll]);
+
+  const snap = board.snapshot;
+  const selectedTask: Task | null = snap?.tasks.find((t) => t.id === selectedTaskId) || null;
+
+  const handleQuickAssign = async (taskId: string, agentId: string) => {
+    try {
+      await api.assignTask(taskId, agentId, 'user');
+      await board.refreshAll();
+    } catch (e) {
+      board.pushToast('error', e instanceof Error ? e.message : '分配失败');
+    }
+  };
+
+  const handleDropStatus = async (taskId: string, newStatus: TaskStatus) => {
+    const task = snap?.tasks.find((t) => t.id === taskId);
+    if (!task || task.effective_status === newStatus) return;
+    try {
+      if (newStatus === 'assigned' && !task.assignee) {
+        const firstAgent = snap?.project.agents[0]?.id;
+        if (firstAgent) await api.assignTask(taskId, firstAgent, 'user');
+        else return;
+      } else if (newStatus === 'unassigned') {
+        await api.assignTask(taskId, '', 'user');
+      } else {
+        await api.updateTask(taskId, {
+          status: newStatus,
+          progress_note: `看板拖拽切换状态 -> ${newStatus}`,
+          actor: 'user',
+        });
+      }
+      await board.refreshAll();
+    } catch (e) {
+      board.pushToast('error', e instanceof Error ? e.message : '状态切换失败');
+    }
+  };
+
+  const handleDropSwimlaneCell = async (
+    taskId: string,
+    laneId: string,
+    newStatus: TaskStatus,
+    groupBy: SwimlaneGroupBy
+  ) => {
+    const task = snap?.tasks.find((t) => t.id === taskId);
+    if (!task) return;
+    try {
+      if (groupBy === 'agent') {
+        const targetAgent = laneId === '_unassigned' ? '' : laneId;
+        if ((task.assignee || '') !== targetAgent) {
+          await api.assignTask(taskId, targetAgent, 'user');
+        }
+        if (targetAgent && newStatus !== 'assigned' && newStatus !== 'unassigned') {
+          await api.updateTask(taskId, { status: newStatus, actor: 'user' });
+        }
+      } else if (groupBy === 'goal') {
+        const patch: { goal_id?: string; status?: TaskStatus; actor: string } = { actor: 'user' };
+        if (laneId !== '_orphan' && task.goal_id !== laneId) patch.goal_id = laneId;
+        if (task.effective_status !== newStatus) patch.status = newStatus;
+        if (patch.status === 'assigned' && !task.assignee) {
+          const firstAgent = snap?.project.agents[0]?.id;
+          if (firstAgent) await api.assignTask(taskId, firstAgent, 'user');
+        } else if (patch.goal_id || patch.status) {
+          await api.updateTask(taskId, patch);
+        }
+      } else if (groupBy === 'priority') {
+        const patch: { priority?: string; status?: TaskStatus; actor: string } = { actor: 'user' };
+        if (task.priority !== laneId) patch.priority = laneId;
+        if (task.effective_status !== newStatus) patch.status = newStatus;
+        await api.updateTask(taskId, patch);
+      }
+      await board.refreshAll();
+    } catch (e) {
+      board.pushToast('error', e instanceof Error ? e.message : '泳道拖拽失败');
+    }
+  };
+
+  if (board.loading && !snap) {
+    return (
+      <div className="h-screen w-screen flex items-center justify-center bg-[#0a0a0c] text-zinc-300 font-mono-geek text-xs">
+        [BOOT] CONNECTING TO PBOARD DAEMON...
+      </div>
+    );
+  }
+
+  if (board.error && !snap) {
+    return (
+      <div className="h-screen w-screen flex flex-col items-center justify-center gap-3 bg-[#0a0a0c] text-rose-400 font-mono-geek text-xs p-6">
+        <AlertTriangle className="w-6 h-6" />
+        <div>ERR_BACKEND_UNREACHABLE :: {board.error}</div>
+        <button
+          onClick={() => void board.refreshAll()}
+          className="px-3 py-1 border border-rose-400 cursor-pointer"
+        >
+          RETRY
+        </button>
+      </div>
+    );
+  }
+
+  if (!snap) return null;
+
+  return (
+    <div
+      className={`h-screen w-screen flex flex-col overflow-hidden font-sans-geek ${
+        cfg.isLight ? 'dot-matrix-light' : 'dot-matrix-bg'
+      }`}
+      style={{ backgroundColor: cfg.rootBg, color: cfg.textPrimary }}
+    >
+      {/* FINALIZED G4 INDUSTRIAL OPS DECK HEADER */}
+      <header
+        className="shrink-0 border-b px-5 py-3"
+        style={{ backgroundColor: cfg.panelBg, borderColor: cfg.border }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          {/* Left: Brand + Project North Star + Oversized Tabular KPIs */}
+          <div className="flex items-center gap-6 flex-wrap">
+            <div>
+              <div
+                className="flex items-center gap-2 font-mono-geek text-[10px] tracking-widest uppercase"
+                style={{ color: cfg.textMuted }}
+              >
+                <span className="inline-block w-2 h-2" style={{ backgroundColor: cfg.accent }} />
+                AGENT OPS // {snap.project.id}
+              </div>
+              <button
+                onClick={() => setShowGoalPanel((v) => !v)}
+                className="font-display-geek text-lg font-bold tracking-tight transition cursor-pointer text-left hover:opacity-85"
+                style={{ color: cfg.textPrimary }}
+                title="点击展开/收起项目总目标"
+              >
+                {snap.project.title}
+              </button>
+            </div>
+
+            {/* Oversized Tabular Industrial KPI Readouts */}
+            <div
+              className="hidden sm:flex items-center gap-5 pl-5 border-l font-mono-geek"
+              style={{ borderColor: cfg.border }}
+            >
+              <div>
+                <div className="text-[9.5px] tracking-wider" style={{ color: cfg.textMuted }}>
+                  PROGRESS
+                </div>
+                <div className="text-xl font-bold leading-none mt-0.5" style={{ color: cfg.textPrimary }}>
+                  {Math.round(snap.summary.percent)}
+                  <span className="text-xs ml-0.5" style={{ color: cfg.accentText }}>%</span>
+                </div>
+              </div>
+
+              <div>
+                <div className="text-[9.5px] tracking-wider" style={{ color: cfg.textMuted }}>
+                  TASKS
+                </div>
+                <div className="text-xl font-bold leading-none mt-0.5" style={{ color: cfg.textPrimary }}>
+                  <span style={{ color: cfg.successText }}>
+                    {String(snap.summary.completed_tasks).padStart(2, '0')}
+                  </span>
+                  <span style={{ color: cfg.textMuted }}>
+                    /{String(snap.summary.total_tasks).padStart(2, '0')}
+                  </span>
+                </div>
+              </div>
+
+              <div>
+                <div className="text-[9.5px] tracking-wider" style={{ color: cfg.textMuted }}>
+                  GOALS
+                </div>
+                <div className="text-xl font-bold leading-none mt-0.5" style={{ color: cfg.textPrimary }}>
+                  {String(snap.summary.completed_goals).padStart(2, '0')}
+                  <span style={{ color: cfg.textMuted }}>
+                    /{String(snap.summary.total_goals).padStart(2, '0')}
+                  </span>
+                </div>
+              </div>
+
+              <div>
+                <div className="text-[9.5px] tracking-wider" style={{ color: cfg.textMuted }}>
+                  STALLED
+                </div>
+                <div
+                  className="text-xl font-bold leading-none mt-0.5"
+                  style={{
+                    color: snap.summary.stalled_tasks > 0 ? cfg.dangerText : cfg.textMuted,
+                  }}
+                >
+                  {String(snap.summary.stalled_tasks).padStart(2, '0')}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Right: 3 Refined G4 Color Palettes + Prompt & Reload */}
+          <div className="flex items-center gap-2 flex-wrap font-mono-geek text-xs">
+            <div
+              className="inline-flex items-center border"
+              style={{ borderColor: cfg.borderStrong, backgroundColor: cfg.rootBg }}
+              title="按 [ 或 ] 切换 G4 配色组合"
+            >
+              {PALETTE_ORDER.map((pid) => {
+                const p = G4_PALETTES[pid];
+                const active = palette === pid;
+                return (
+                  <button
+                    key={pid}
+                    onClick={() => setPalette(pid)}
+                    title={p.desc}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border-r last:border-r-0 text-[11px] transition cursor-pointer"
+                    style={{
+                      borderColor: cfg.border,
+                      backgroundColor: active ? cfg.panelBgAlt : 'transparent',
+                      color: active ? cfg.textPrimary : cfg.textMuted,
+                      fontWeight: active ? 700 : 400,
+                    }}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-full"
+                      style={{
+                        backgroundColor: p.swatch,
+                        boxShadow: active ? `0 0 8px ${p.swatch}` : undefined,
+                      }}
+                    />
+                    {p.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              onClick={() => setShowPromptModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 border font-semibold transition cursor-pointer hover:bg-white/10"
+              style={{ borderColor: cfg.borderStrong, color: cfg.textPrimary }}
+            >
+              <Terminal className="w-3.5 h-3.5" style={{ color: cfg.accentText }} /> PROMPT
+            </button>
+
+            <button
+              onClick={() => void api.reload().then(board.refreshAll)}
+              className="p-1.5 border transition cursor-pointer hover:bg-white/10"
+              style={{ borderColor: cfg.border, color: cfg.textMuted }}
+              title="从磁盘重载 (R)"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Navigation Strip + Live SSE & Scope Telemetry */}
+        <div
+          className="mt-3 pt-2.5 border-t flex flex-wrap items-center justify-between gap-2 font-mono-geek text-xs"
+          style={{ borderColor: cfg.border }}
+        >
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {NAV_TABS.map((tab) => {
+              const active = activeTab === tab.id;
+              const Icon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 border transition cursor-pointer font-semibold tracking-wide"
+                  style={{
+                    backgroundColor: active ? cfg.textPrimary : cfg.cardBg,
+                    color: active ? cfg.rootBg : cfg.textSecondary,
+                    borderColor: active ? cfg.textPrimary : cfg.border,
+                  }}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span className="opacity-55 text-[10px]">{tab.code}</span>
+                  <span>{tab.label}</span>
+                  {tab.id === 'comms' && snap.comms.length > 0 && (
+                    <span
+                      className="text-[10px] px-1"
+                      style={{
+                        backgroundColor: active ? cfg.rootBg : cfg.panelBgAlt,
+                        color: active ? cfg.textPrimary : cfg.accentText,
+                      }}
+                    >
+                      {snap.comms.length}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-2.5 text-[11px]" style={{ color: cfg.textMuted }}>
+            <span
+              className="inline-flex items-center gap-1.5 font-semibold"
+              style={{ color: board.sseConnected ? cfg.success : cfg.danger }}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${board.sseConnected ? 'animate-pulse' : ''}`}
+                style={{ backgroundColor: board.sseConnected ? cfg.success : cfg.danger }}
+              />
+              {board.sseConnected ? 'SSE_LIVE' : 'OFFLINE'}
+            </span>
+            <span>·</span>
+            <span className="truncate max-w-[260px]" title={snap.project.resolved_scope}>
+              {snap.project.resolved_scope}
+            </span>
+            <span className="hidden xl:inline opacity-65">· [1-6]视图 [N]任务 [P]协议 [[]/[]]配色</span>
+          </div>
+        </div>
+      </header>
+
+      {/* Expandable Overall Project Goal Strip */}
+      {showGoalPanel && (
+        <div
+          className="px-5 py-3 border-b font-mono-geek text-xs flex items-start justify-between gap-4"
+          style={{ backgroundColor: cfg.panelBgAlt, borderColor: cfg.accent }}
+        >
+          <div className="flex-1 min-w-0">
+            <div className="font-bold mb-1" style={{ color: cfg.accentText }}>
+              // PROJECT_NORTH_STAR ({snap.project.index_file_path})
+            </div>
+            <div
+              className="whitespace-pre-wrap font-sans-geek leading-relaxed max-h-36 overflow-y-auto"
+              style={{ color: cfg.textPrimary }}
+            >
+              {snap.project.body}
+            </div>
+          </div>
+          <button
+            onClick={() => setShowGoalPanel(false)}
+            className="px-2 py-0.5 border cursor-pointer shrink-0"
+            style={{ borderColor: cfg.border, color: cfg.textMuted }}
+          >
+            CLOSE
+          </button>
+        </div>
+      )}
+
+      {/* Main View */}
+      <main className="flex-1 min-h-0 overflow-hidden">
+        {activeTab === 'kanban' && (
+          <KanbanView
+            tasks={snap.tasks}
+            goals={snap.goals}
+            agents={snap.project.agents || []}
+            palette={palette}
+            onSelectTask={(t) => setSelectedTaskId(t.id)}
+            onQuickAssign={handleQuickAssign}
+            onDropStatus={handleDropStatus}
+            onOpenCreateTask={(gid) => {
+              setPresetGoalId(gid);
+              setShowCreateTask(true);
+            }}
+          />
+        )}
+        {activeTab === 'swimlanes' && board.swimlanes && (
+          <SwimlaneView
+            data={board.swimlanes}
+            agents={snap.project.agents || []}
+            groupBy={board.groupBy}
+            palette={palette}
+            onChangeGroupBy={board.setGroupBy}
+            onSelectTask={(t) => setSelectedTaskId(t.id)}
+            onQuickAssign={handleQuickAssign}
+            onDropCell={handleDropSwimlaneCell}
+          />
+        )}
+        {activeTab === 'timeline' && board.timeline && (
+          <MarvelTimelineView
+            timeline={board.timeline}
+            agents={snap.project.agents || []}
+            palette={palette}
+            onSelectTask={(tid) => setSelectedTaskId(tid)}
+            onCreateGoal={() => setShowCreateGoal(true)}
+          />
+        )}
+        {activeTab === 'tree' && board.tree && (
+          <TreeGraphView
+            tree={board.tree}
+            agents={snap.project.agents || []}
+            palette={palette}
+            onSelectTask={(tid) => setSelectedTaskId(tid)}
+          />
+        )}
+        {activeTab === 'comms' && (
+          <CommsPanel
+            comms={snap.comms || []}
+            agents={snap.project.agents || []}
+            tasks={snap.tasks}
+            palette={palette}
+            onPostComm={async (payload) => {
+              await api.postComm(payload);
+              await board.refreshAll();
+            }}
+            onSelectTask={(tid) => setSelectedTaskId(tid)}
+          />
+        )}
+        {activeTab === 'agents' && (
+          <AgentControlPanel
+            tasks={snap.tasks}
+            palette={palette}
+            onBoardRefresh={board.refreshAll}
+            onToast={board.pushToast}
+          />
+        )}
+      </main>
+
+      {/* Overlays */}
+      {selectedTask && (
+        <TaskDrawer
+          task={selectedTask}
+          agents={snap.project.agents || []}
+          comms={snap.comms || []}
+          palette={palette}
+          onClose={() => setSelectedTaskId(null)}
+          onAssign={async (tid, aid) => {
+            await api.assignTask(tid, aid, 'user');
+            await board.refreshAll();
+          }}
+          onClaim={async (tid, aid) => {
+            await api.claimTask(tid, aid);
+            await board.refreshAll();
+          }}
+          onRelease={async (tid) => {
+            await api.releaseTask(tid, 'user', '看板手动释放');
+            await board.refreshAll();
+          }}
+          onComplete={async (tid, summary, commits) => {
+            await api.completeTask(tid, { agent_id: 'user', summary, git_commits: commits });
+            await board.refreshAll();
+          }}
+          onUpdate={async (tid, patch) => {
+            await api.updateTask(tid, { ...patch, actor: 'user' });
+            await board.refreshAll();
+          }}
+          onDelete={async (tid) => {
+            await api.deleteTask(tid);
+            await board.refreshAll();
+          }}
+        />
+      )}
+
+      {showCreateTask && (
+        <CreateTaskModal
+          goals={snap.goals}
+          agents={snap.project.agents || []}
+          presetGoalId={presetGoalId}
+          palette={palette}
+          onClose={() => setShowCreateTask(false)}
+          onCreated={board.refreshAll}
+        />
+      )}
+
+      {showCreateGoal && (
+        <CreateGoalModal
+          goals={snap.goals}
+          agents={snap.project.agents || []}
+          palette={palette}
+          onClose={() => setShowCreateGoal(false)}
+          onCreated={board.refreshAll}
+        />
+      )}
+
+      {showPromptModal && (
+        <PromptInspectModal
+          issues={snap.validation_issues || []}
+          dispatches={board.dispatches}
+          palette={palette}
+          onClose={() => setShowPromptModal(false)}
+        />
+      )}
+
+      {/* SSE Event Toasts */}
+      {board.toasts.length > 0 && (
+        <div className="fixed bottom-4 right-4 z-50 space-y-1.5 max-w-sm font-mono-geek">
+          {board.toasts.map((t) => (
+            <div
+              key={t.id}
+              onClick={() => board.dismissToast(t.id)}
+              className="px-3 py-2 border shadow-xl text-xs flex items-center gap-2 cursor-pointer"
+              style={{
+                backgroundColor: cfg.panelBgAlt,
+                borderColor: t.type === 'error' ? cfg.danger : cfg.accent,
+                color: t.type === 'error' ? '#fb7185' : cfg.textPrimary,
+              }}
+            >
+              <Zap className="w-3.5 h-3.5 shrink-0" style={{ color: cfg.accentText }} />
+              <span className="leading-snug">{t.message}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

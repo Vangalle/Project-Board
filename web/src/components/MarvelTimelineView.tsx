@@ -1,0 +1,698 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  GitBranch,
+  GitCommitHorizontal,
+  GitMerge,
+  Maximize2,
+  Plus,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import type { AgentConfig, G4Palette, TimelineGraph, TimelineNode } from '../types';
+import { G4_PALETTES, getAgentColor, getStatusVisual } from '../utils/format';
+
+interface Props {
+  timeline: TimelineGraph;
+  agents: AgentConfig[];
+  palette: G4Palette;
+  onSelectTask: (taskId: string) => void;
+  onCreateGoal: () => void;
+}
+
+const STEP_GAP = 370;
+const PAD_LEFT = 220;
+const MAIN_Y = 265; // Sacred Timeline spine Y — room above for main cards!
+const BRANCH_GAP = 175; // Open silky sweep corridor between main spine and branch tracks
+const CARD_W = 258;
+const CARD_H = 166;
+const STEM_LEN = 38;
+
+const ROLE_LABELS: Record<TimelineNode['topology_role'], string> = {
+  origin: '起点',
+  continuation: '主线',
+  fork: '分支',
+  merge: '汇合',
+};
+
+export const MarvelTimelineView: React.FC<Props> = ({
+  timeline,
+  agents,
+  palette,
+  onSelectTask,
+  onCreateGoal,
+}) => {
+  const cfg = G4_PALETTES[palette];
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const dragState = useRef<{ active: boolean; startX: number; startY: number; scrollLeft: number; scrollTop: number }>({
+    active: false,
+    startX: 0,
+    startY: 0,
+    scrollLeft: 0,
+    scrollTop: 0,
+  });
+
+  const branchColorMap = useMemo(() => {
+    const m = new Map<string, string>();
+    timeline.branches.forEach((b, idx) => {
+      m.set(b.name, cfg.timelineColors[idx % cfg.timelineColors.length]);
+    });
+    return m;
+  }, [timeline.branches, cfg.timelineColors]);
+
+  // Compute exact Nexus orb coordinates directly ON the flowing timeline strands
+  const layout = useMemo(() => {
+    const pos = new Map<string, { x: number; y: number; cardAbove: boolean }>();
+    const slotUsed = new Map<string, number>();
+
+    for (const node of timeline.nodes) {
+      const key = `${node.step}:${node.lane_index}`;
+      const dup = slotUsed.get(key) || 0;
+      slotUsed.set(key, dup + 1);
+
+      const x = PAD_LEFT + node.step * STEP_GAP + dup * 90;
+      const y =
+        node.lane_index === 0
+          ? MAIN_Y
+          : MAIN_Y + node.lane_index * BRANCH_GAP + (node.lane_index > 1 ? (node.lane_index - 1) * 190 : 0);
+
+      pos.set(node.id, {
+        x,
+        y,
+        cardAbove: node.lane_index === 0,
+      });
+    }
+
+    const totalSteps = Math.max(timeline.max_step + 1, 3);
+    const maxLane = Math.max(...timeline.branches.map((b) => b.lane_index), 0);
+    const deepestStrandY =
+      maxLane === 0
+        ? MAIN_Y
+        : MAIN_Y + maxLane * BRANCH_GAP + (maxLane > 1 ? (maxLane - 1) * 190 : 0);
+
+    return {
+      pos,
+      totalSteps,
+      width: PAD_LEFT + totalSteps * STEP_GAP + 140,
+      height: deepestStrandY + STEM_LEN + CARD_H + 70,
+    };
+  }, [timeline]);
+
+  // Compute full upstream + downstream connected lineage when hovering a goal
+  const lineageSet = useMemo(() => {
+    if (!hoveredId) return null;
+    const set = new Set<string>([hoveredId]);
+    const parents = new Map<string, string[]>();
+    const children = new Map<string, string[]>();
+
+    for (const e of timeline.edges) {
+      parents.set(e.to_goal_id, [...(parents.get(e.to_goal_id) || []), e.from_goal_id]);
+      children.set(e.from_goal_id, [...(children.get(e.from_goal_id) || []), e.to_goal_id]);
+    }
+
+    const walk = (start: string, adj: Map<string, string[]>) => {
+      const q = [start];
+      while (q.length > 0) {
+        const cur = q.shift()!;
+        for (const nxt of adj.get(cur) || []) {
+          if (!set.has(nxt)) {
+            set.add(nxt);
+            q.push(nxt);
+          }
+        }
+      }
+    };
+    walk(hoveredId, parents);
+    walk(hoveredId, children);
+    return set;
+  }, [hoveredId, timeline.edges]);
+
+  // Drag-to-pan handlers
+  const onMouseDown = (e: React.MouseEvent) => {
+    if ((e.target as HTMLElement).closest('[data-interactive="true"]')) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    dragState.current = {
+      active: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      scrollLeft: el.scrollLeft,
+      scrollTop: el.scrollTop,
+    };
+  };
+
+  const onMouseMove = (e: React.MouseEvent) => {
+    if (!dragState.current.active || !scrollRef.current) return;
+    const dx = e.clientX - dragState.current.startX;
+    const dy = e.clientY - dragState.current.startY;
+    scrollRef.current.scrollLeft = dragState.current.scrollLeft - dx;
+    scrollRef.current.scrollTop = dragState.current.scrollTop - dy;
+  };
+
+  const endDrag = () => {
+    dragState.current.active = false;
+  };
+
+  const mainColor = branchColorMap.get('main') || cfg.textPrimary;
+
+  return (
+    <div className="flex flex-col h-full font-mono-geek">
+      {/* Header Legend + Zoom Controls */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b text-xs"
+        style={{ backgroundColor: cfg.panelBg, borderColor: cfg.border }}
+      >
+        <div className="flex items-center gap-3 flex-wrap">
+          <span className="font-semibold tracking-wide" style={{ color: cfg.textPrimary }}>
+            TIMELINE // 分目标演化与分支时间线
+          </span>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {timeline.branches.map((b) => {
+              const col = branchColorMap.get(b.name) || cfg.accent;
+              return (
+                <span
+                  key={b.name}
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 border text-[11px]"
+                  style={{
+                    borderColor: `${col}66`,
+                    color: col,
+                    backgroundColor: `${col}12`,
+                  }}
+                >
+                  <span
+                    className="w-2 h-2 rounded-full"
+                    style={{ backgroundColor: col, boxShadow: `0 0 8px ${col}` }}
+                  />
+                  {b.name}
+                  {b.is_main && <span className="opacity-70 text-[10px]">MAIN</span>}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div
+            className="inline-flex items-center border"
+            style={{ borderColor: cfg.border, backgroundColor: cfg.rootBg }}
+          >
+            <button
+              onClick={() => setZoom((z) => Math.max(0.65, Number((z - 0.1).toFixed(2))))}
+              className="p-1.5 hover:bg-white/10 cursor-pointer"
+              title="缩小"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={() => setZoom(1)}
+              className="px-2 py-1 text-[11px] border-x hover:bg-white/10 cursor-pointer"
+              style={{ borderColor: cfg.border, color: cfg.textSecondary }}
+              title="重置缩放"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              onClick={() => setZoom((z) => Math.min(1.4, Number((z + 0.1).toFixed(2))))}
+              className="p-1.5 hover:bg-white/10 cursor-pointer"
+              title="放大"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={() => setZoom(1)}
+              className="p-1.5 border-l hover:bg-white/10 cursor-pointer"
+              style={{ borderColor: cfg.border }}
+              title="适配画布"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <button
+            onClick={onCreateGoal}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 border text-xs font-semibold cursor-pointer"
+            style={{
+              backgroundColor: cfg.accent,
+              color: cfg.accentContrast,
+              borderColor: cfg.accent,
+            }}
+          >
+            <Plus className="w-3.5 h-3.5" /> 新建分叉目标
+          </button>
+        </div>
+      </div>
+
+      {/* Interactive Pan/Zoom Sacred Timeline Canvas */}
+      <div
+        ref={scrollRef}
+        onMouseDown={onMouseDown}
+        onMouseMove={onMouseMove}
+        onMouseUp={endDrag}
+        onMouseLeave={endDrag}
+        className={`relative flex-1 overflow-auto cursor-grab active:cursor-grabbing select-none ${
+          cfg.isLight ? 'dot-matrix-light' : 'dot-matrix-bg'
+        }`}
+      >
+        <div
+          className="relative origin-top-left transition-transform duration-150"
+          style={{
+            width: layout.width,
+            height: layout.height,
+            minWidth: '100%',
+            transform: `scale(${zoom})`,
+          }}
+        >
+          {/* Era / Step subtle vertical reference dividers */}
+          {Array.from({ length: layout.totalSteps }).map((_, stepIdx) => {
+            const x = PAD_LEFT + stepIdx * STEP_GAP;
+            const eraNames = Array.from(
+              new Set(
+                timeline.nodes
+                  .filter((n) => n.step === stepIdx && n.era)
+                  .map((n) => n.era)
+              )
+            );
+            return (
+              <div
+                key={stepIdx}
+                className="absolute top-3 pointer-events-none flex flex-col items-center"
+                style={{ left: x - 110, width: 220 }}
+              >
+                <span className="text-[10px] tracking-widest" style={{ color: cfg.textMuted }}>
+                  PHASE 0{stepIdx + 1}
+                </span>
+                {eraNames.length > 0 && (
+                  <span
+                    className="text-[11px] font-sans-geek font-medium truncate max-w-full mt-0.5"
+                    style={{ color: cfg.textSecondary }}
+                  >
+                    {eraNames.join(' · ')}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+
+          {/* Left Strand Labels anchored on each flowing track */}
+          {timeline.branches.map((br) => {
+            const trackY =
+              br.lane_index === 0
+                ? MAIN_Y
+                : MAIN_Y + br.lane_index * BRANCH_GAP + (br.lane_index > 1 ? (br.lane_index - 1) * 190 : 0);
+            const col = branchColorMap.get(br.name) || cfg.accent;
+            return (
+              <div
+                key={br.name}
+                className="absolute left-5 pointer-events-none flex items-center gap-2.5"
+                style={{ top: trackY - 16, width: PAD_LEFT - 56 }}
+              >
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: col, boxShadow: `0 0 12px ${col}` }}
+                />
+                <div className="min-w-0">
+                  <div className="text-xs font-bold truncate" style={{ color: col }}>
+                    {br.name}
+                  </div>
+                  <div className="text-[10px]" style={{ color: cfg.textMuted }}>
+                    {br.is_main ? '主时间线' : '并行分支'}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+
+          {/* SILKY MARVEL SACRED TIMELINE SVG LAYER */}
+          <svg
+            width={layout.width}
+            height={layout.height}
+            className="absolute inset-0 pointer-events-none"
+          >
+            <defs>
+              <filter id="sacredGlow" x="-25%" y="-25%" width="150%" height="150%">
+                <feGaussianBlur stdDeviation="5.5" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+              <linearGradient id="spineFade" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stopColor={mainColor} stopOpacity="0.05" />
+                <stop offset="10%" stopColor={mainColor} stopOpacity="0.35" />
+                <stop offset="90%" stopColor={mainColor} stopOpacity="0.35" />
+                <stop offset="100%" stopColor={mainColor} stopOpacity="0.05" />
+              </linearGradient>
+            </defs>
+
+            {/* Continuous Silky Sacred Timeline Ambient Spine + Braided Whisper Filaments */}
+            <g opacity={hoveredId ? 0.35 : 1} className="transition-opacity duration-300">
+              <line
+                x1={PAD_LEFT - 70}
+                y1={MAIN_Y}
+                x2={layout.width - 50}
+                y2={MAIN_Y}
+                stroke="url(#spineFade)"
+                strokeWidth={10}
+                filter="url(#sacredGlow)"
+              />
+              <line
+                x1={PAD_LEFT - 70}
+                y1={MAIN_Y}
+                x2={layout.width - 50}
+                y2={MAIN_Y}
+                stroke="url(#spineFade)"
+                strokeWidth={2}
+              />
+              {/* Delicate organic wave filament woven gently along the Sacred Timeline */}
+              <path
+                d={buildWavePath(PAD_LEFT - 50, layout.width - 60, MAIN_Y, 6.5, 220)}
+                fill="none"
+                stroke={mainColor}
+                strokeOpacity={0.18}
+                strokeWidth={1}
+              />
+              <path
+                d={buildWavePath(PAD_LEFT - 50, layout.width - 60, MAIN_Y, -5.5, 260)}
+                fill="none"
+                stroke={cfg.accent}
+                strokeOpacity={0.16}
+                strokeWidth={1}
+              />
+            </g>
+
+            {/* Silky Tangent-Continuous S-Curve Edges (Forks, Mainline, Merges) */}
+            {timeline.edges.map((edge) => {
+              const from = layout.pos.get(edge.from_goal_id);
+              const to = layout.pos.get(edge.to_goal_id);
+              if (!from || !to) return null;
+
+              const dx = Math.max(to.x - from.x, 90);
+              // Horizontal tangents at both ends => silky zero-kink S-curve!
+              const cp1x = from.x + dx * 0.54;
+              const cp2x = to.x - dx * 0.54;
+              const mainPath = `M ${from.x} ${from.y} C ${cp1x} ${from.y}, ${cp2x} ${to.y}, ${to.x} ${to.y}`;
+
+              // Braided companion whisper curve slightly offset for Marvel strand depth
+              const braidOffset = edge.from_lane === edge.to_lane ? 5 : 7;
+              const braidPath = `M ${from.x} ${from.y} C ${cp1x} ${from.y + braidOffset}, ${cp2x} ${to.y - braidOffset}, ${to.x} ${to.y}`;
+
+              const strokeColor =
+                edge.edge_type === 'branch_fork'
+                  ? branchColorMap.get(edge.to_branch) || cfg.accent
+                  : edge.edge_type === 'branch_merge'
+                  ? branchColorMap.get(edge.from_branch) || cfg.accent
+                  : branchColorMap.get(edge.to_branch) || mainColor;
+
+              const isHighlighted =
+                !lineageSet ||
+                (lineageSet.has(edge.from_goal_id) && lineageSet.has(edge.to_goal_id));
+
+              return (
+                <g
+                  key={edge.id}
+                  opacity={isHighlighted ? 1 : 0.16}
+                  className="transition-opacity duration-300"
+                >
+                  {/* Soft luminous aura */}
+                  <path
+                    d={mainPath}
+                    fill="none"
+                    stroke={strokeColor}
+                    strokeWidth={cfg.isLight ? 8 : 11}
+                    strokeOpacity={cfg.isLight ? 0.12 : 0.14}
+                    strokeLinecap="round"
+                    filter="url(#sacredGlow)"
+                  />
+                  {/* Organic companion whisper filament */}
+                  <path
+                    d={braidPath}
+                    fill="none"
+                    stroke={strokeColor}
+                    strokeWidth={1.1}
+                    strokeOpacity={0.34}
+                  />
+                  {/* Primary silky vector strand */}
+                  <path
+                    d={mainPath}
+                    fill="none"
+                    stroke={strokeColor}
+                    strokeWidth={edge.edge_type === 'mainline' ? 3.4 : 2.8}
+                    strokeLinecap="round"
+                  />
+                  {/* Animated flowing light pulse gliding along the strand */}
+                  <path
+                    d={mainPath}
+                    fill="none"
+                    stroke={cfg.isLight ? cfg.rootBg : '#ffffff'}
+                    strokeWidth={1.6}
+                    strokeOpacity={cfg.isLight ? 0.75 : 0.62}
+                    strokeDasharray="16 56"
+                    strokeLinecap="round"
+                    className={
+                      edge.edge_type === 'mainline' ? 'timeline-flow' : 'timeline-flow-slow'
+                    }
+                  />
+                </g>
+              );
+            })}
+
+            {/* Leader Stems & Nexus Progress Orbs directly ON the flowing strands */}
+            {timeline.nodes.map((node) => {
+              const p = layout.pos.get(node.id);
+              if (!p) return null;
+              const col = branchColorMap.get(node.branch) || cfg.accent;
+              const isHighlighted = !lineageSet || lineageSet.has(node.id);
+              const stemEndY = p.cardAbove ? p.y - STEM_LEN : p.y + STEM_LEN;
+
+              const radius = 15;
+              const circumference = 2 * Math.PI * radius;
+              const dashOffset =
+                circumference * (1 - Math.min(100, Math.max(0, node.progress.percent)) / 100);
+
+              return (
+                <g
+                  key={`orb-${node.id}`}
+                  opacity={isHighlighted ? 1 : 0.22}
+                  className="transition-opacity duration-300"
+                >
+                  {/* Delicate vertical stem connecting strand orb to floating card */}
+                  <line
+                    x1={p.x}
+                    y1={p.cardAbove ? p.y - radius - 2 : p.y + radius + 2}
+                    x2={p.x}
+                    y2={stemEndY}
+                    stroke={col}
+                    strokeWidth={1.2}
+                    strokeOpacity={0.55}
+                    strokeDasharray="2 3"
+                  />
+                  <circle cx={p.x} cy={stemEndY} r={2.5} fill={col} />
+
+                  {/* Pulsing halo for active or fork/merge Nexus points */}
+                  {(node.status === 'active' ||
+                    node.topology_role === 'fork' ||
+                    node.topology_role === 'merge') && (
+                    <circle
+                      cx={p.x}
+                      cy={p.y}
+                      r={22}
+                      fill="none"
+                      stroke={col}
+                      strokeWidth={1.2}
+                      className="nexus-pulse"
+                    />
+                  )}
+
+                  {/* Dark core backdrop so orb pops cleanly over glowing strands */}
+                  <circle
+                    cx={p.x}
+                    cy={p.y}
+                    r={radius}
+                    fill={cfg.rootBg}
+                    stroke={cfg.borderStrong}
+                    strokeWidth={1.5}
+                  />
+
+                  {/* Progress ring SVG arc */}
+                  <circle
+                    cx={p.x}
+                    cy={p.y}
+                    r={radius}
+                    fill="none"
+                    stroke={col}
+                    strokeWidth={2.8}
+                    strokeDasharray={circumference}
+                    strokeDashoffset={dashOffset}
+                    strokeLinecap="round"
+                    transform={`rotate(-90 ${p.x} ${p.y})`}
+                  />
+
+                  {/* Inner glowing Nexus core */}
+                  <circle
+                    cx={p.x}
+                    cy={p.y}
+                    r={5.5}
+                    fill={node.progress.percent >= 100 ? cfg.success : col}
+                    filter="url(#sacredGlow)"
+                  />
+                </g>
+              );
+            })}
+          </svg>
+
+          {/* Floating Crisp Goal Cards anchored cleanly above/below each Nexus Orb */}
+          {timeline.nodes.map((node) => {
+            const p = layout.pos.get(node.id);
+            if (!p) return null;
+            const col = branchColorMap.get(node.branch) || cfg.accent;
+            const isHighlighted = !lineageSet || lineageSet.has(node.id);
+            const isHovered = hoveredId === node.id;
+
+            const cardLeft = p.x - CARD_W / 2;
+            const cardTop = p.cardAbove
+              ? p.y - STEM_LEN - CARD_H
+              : p.y + STEM_LEN;
+
+            return (
+              <div
+                key={node.id}
+                data-interactive="true"
+                onMouseEnter={() => setHoveredId(node.id)}
+                onMouseLeave={() => setHoveredId(null)}
+                className="absolute border flex flex-col overflow-hidden transition-all duration-200"
+                style={{
+                  left: cardLeft,
+                  top: cardTop,
+                  width: CARD_W,
+                  height: CARD_H,
+                  backgroundColor: isHovered ? cfg.cardHoverBg : cfg.cardBg,
+                  borderColor: isHovered ? col : cfg.border,
+                  opacity: isHighlighted ? 1 : 0.25,
+                  boxShadow: isHovered
+                    ? cfg.isLight
+                      ? `0 8px 24px rgba(17,17,20,0.12), 0 0 0 1px ${col}66`
+                      : `0 8px 30px rgba(0,0,0,0.55), 0 0 0 1px ${col}44`
+                    : cfg.isLight
+                    ? '0 2px 10px rgba(17,17,20,0.06)'
+                    : '0 4px 18px rgba(0,0,0,0.35)',
+                }}
+              >
+                {/* Header */}
+                <div
+                  className="px-2.5 py-1.5 flex items-center justify-between gap-2 border-b text-[10.5px]"
+                  style={{ borderColor: cfg.border, backgroundColor: cfg.panelBgAlt }}
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="font-bold" style={{ color: col }}>
+                      {node.id}
+                    </span>
+                    <span
+                      className="inline-flex items-center gap-0.5 text-[9.5px] px-1 border"
+                      style={{ borderColor: cfg.border, color: cfg.textMuted }}
+                    >
+                      {node.topology_role === 'fork' && <GitBranch className="w-2.5 h-2.5" />}
+                      {node.topology_role === 'merge' && <GitMerge className="w-2.5 h-2.5" />}
+                      {ROLE_LABELS[node.topology_role]}
+                    </span>
+                  </div>
+                  <span
+                    className="font-bold"
+                    style={{
+                      color: node.progress.percent >= 100 ? cfg.success : col,
+                    }}
+                  >
+                    {Math.round(node.progress.percent)}%
+                  </span>
+                </div>
+
+                {/* Title */}
+                <div
+                  className="px-2.5 pt-2 pb-1 text-xs font-semibold line-clamp-1 font-sans-geek"
+                  style={{ color: cfg.textPrimary }}
+                  title={node.title}
+                >
+                  {node.title}
+                </div>
+
+                {/* Nested Tasks List */}
+                <div className="flex-1 overflow-y-auto px-2 py-1 space-y-0.5">
+                  {(!node.tasks || node.tasks.length === 0) ? (
+                    <div className="text-[10.5px] px-1" style={{ color: cfg.textMuted }}>
+                      暂无子任务
+                    </div>
+                  ) : (
+                    node.tasks.map((t) => {
+                      const vis = getStatusVisual(t.effective_status, palette);
+                      return (
+                        <button
+                          key={t.id}
+                          onClick={() => onSelectTask(t.id)}
+                          className="w-full text-left flex items-center gap-1.5 px-1.5 py-0.5 text-[11px] hover:bg-white/8 transition cursor-pointer"
+                          style={{ color: cfg.textPrimary }}
+                        >
+                          <span
+                            className="w-1.5 h-1.5 rounded-full shrink-0"
+                            style={{ backgroundColor: vis.dot }}
+                          />
+                          <span className="opacity-55 shrink-0 text-[10px]">{t.id}</span>
+                          <span className="truncate flex-1 font-sans-geek">{t.title}</span>
+                          {t.is_auto_stalled && (
+                            <AlertTriangle
+                              className="w-3 h-3 shrink-0"
+                              style={{ color: cfg.danger }}
+                            />
+                          )}
+                          {t.commits_count > 0 && (
+                            <span className="inline-flex items-center gap-0.5 opacity-55 shrink-0 text-[10px]">
+                              <GitCommitHorizontal className="w-2.5 h-2.5" />
+                              {t.commits_count}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Footer */}
+                <div
+                  className="px-2.5 py-1 border-t flex items-center justify-between text-[10px]"
+                  style={{
+                    borderColor: cfg.border,
+                    backgroundColor: cfg.panelBg,
+                    color: cfg.textMuted,
+                  }}
+                >
+                  <span style={{ color: getAgentColor(node.owner_agent, agents, palette) }}>
+                    @{node.owner_agent || 'unassigned'}
+                  </span>
+                  <span>
+                    {node.progress.completed}/{node.progress.total} DONE
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// Generates a smooth gentle sine-like cubic wave path for the Marvel timeline whisper strands
+function buildWavePath(startX: number, endX: number, centerY: number, amp: number, period: number): string {
+  const parts: string[] = [`M ${startX} ${centerY}`];
+  let x = startX;
+  let dir = 1;
+  const half = period / 2;
+  while (x < endX) {
+    const nextX = Math.min(x + half, endX);
+    const midX = (x + nextX) / 2;
+    parts.push(`Q ${midX} ${centerY + amp * dir}, ${nextX} ${centerY}`);
+    x = nextX;
+    dir *= -1;
+  }
+  return parts.join(' ');
+}

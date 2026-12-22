@@ -1,0 +1,232 @@
+import React, { useState } from 'react';
+import { Zap } from 'lucide-react';
+import type {
+  AgentConfig,
+  G4Palette,
+  SwimlaneGroupBy,
+  SwimlaneView as SwimlaneViewData,
+  Task,
+  TaskStatus,
+} from '../types';
+import { G4_PALETTES, getStatusVisual, STATUS_LABELS, STATUS_ORDER } from '../utils/format';
+import { TaskCard } from './TaskCard';
+
+interface Props {
+  data: SwimlaneViewData;
+  agents: AgentConfig[];
+  groupBy: SwimlaneGroupBy;
+  palette: G4Palette;
+  onChangeGroupBy: (g: SwimlaneGroupBy) => void;
+  onSelectTask: (task: Task) => void;
+  onQuickAssign: (taskId: string, agentId: string) => void;
+  onDropCell: (
+    taskId: string,
+    laneId: string,
+    status: TaskStatus,
+    groupBy: SwimlaneGroupBy
+  ) => void;
+}
+
+export const SwimlaneView: React.FC<Props> = ({
+  data,
+  agents,
+  groupBy,
+  palette,
+  onChangeGroupBy,
+  onSelectTask,
+  onQuickAssign,
+  onDropCell,
+}) => {
+  const [overKey, setOverKey] = useState<string | null>(null);
+  const cfg = G4_PALETTES[palette];
+
+  const handleDragStart = (e: React.DragEvent, task: Task) => {
+    e.dataTransfer.setData('text/plain', task.id);
+    e.dataTransfer.effectAllowed = 'move';
+  };
+
+  return (
+    <div className="flex flex-col h-full">
+      <div
+        className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 border-b font-mono-geek text-xs"
+        style={{ backgroundColor: cfg.panelBg, borderColor: cfg.border }}
+      >
+        <div className="flex items-center gap-2 flex-wrap">
+          <span style={{ color: cfg.textMuted }}>SWIMLANE::</span>
+          {(
+            [
+              { id: 'goal', label: '按分目标 GOAL' },
+              { id: 'agent', label: '按 AGENT (拖入自动认领)' },
+              { id: 'priority', label: '按优先级 P0-P3' },
+            ] as const
+          ).map((opt) => {
+            const active = groupBy === opt.id;
+            return (
+              <button
+                key={opt.id}
+                onClick={() => onChangeGroupBy(opt.id)}
+                className="px-2.5 py-1 border transition cursor-pointer"
+                style={{
+                  backgroundColor: active ? cfg.textPrimary : cfg.rootBg,
+                  color: active ? cfg.rootBg : cfg.textSecondary,
+                  borderColor: active ? cfg.textPrimary : cfg.border,
+                  fontWeight: active ? 700 : 400,
+                }}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {groupBy === 'agent' && (
+          <span
+            className="inline-flex items-center gap-1 px-2.5 py-1 border text-[11px]"
+            style={{
+              borderColor: `${cfg.accent}66`,
+              color: cfg.accentText,
+              backgroundColor: cfg.accentSoft,
+            }}
+          >
+            <Zap className="w-3 h-3" /> 拖拽任务至某 Agent 泳道即触发自动认领
+          </span>
+        )}
+      </div>
+
+      <div className="flex-1 overflow-auto p-4 space-y-3.5">
+        <div
+          className="grid grid-cols-5 gap-3 min-w-[1140px] px-3 py-2 border font-mono-geek text-[11px] font-semibold"
+          style={{
+            backgroundColor: cfg.panelBgAlt,
+            borderColor: cfg.border,
+            color: cfg.textPrimary,
+          }}
+        >
+          {STATUS_ORDER.map((st) => {
+            const vis = getStatusVisual(st, palette);
+            return (
+              <div key={st} className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: vis.dot }} />
+                <span>{STATUS_LABELS[st].zh}</span>
+                <span className="opacity-45 text-[10px]">{STATUS_LABELS[st].code}</span>
+              </div>
+            );
+          })}
+        </div>
+
+        {data.lanes.map((lane) => {
+          const pct = lane.progress ? Math.round(lane.progress.percent) : 0;
+          const autoClaim = Boolean(lane.meta?.auto_claim);
+
+          return (
+            <div
+              key={lane.id}
+              className="min-w-[1140px] border overflow-hidden"
+              style={{ backgroundColor: cfg.panelBg, borderColor: cfg.border }}
+            >
+              <div
+                className="flex items-center justify-between gap-4 px-4 py-2.5 border-b font-mono-geek"
+                style={{ backgroundColor: cfg.panelBgAlt, borderColor: cfg.border }}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className="text-xs font-bold px-2 py-0.5 border"
+                    style={{
+                      borderColor: `${cfg.accent}66`,
+                      color: cfg.accentText,
+                      backgroundColor: cfg.accentSoft,
+                    }}
+                  >
+                    {lane.id}
+                  </span>
+                  <span
+                    className="text-xs font-semibold truncate font-sans-geek"
+                    style={{ color: cfg.textPrimary }}
+                  >
+                    {lane.title}
+                  </span>
+                  {lane.subtitle && (
+                    <span className="text-[11px] truncate" style={{ color: cfg.textMuted }}>
+                      // {lane.subtitle}
+                    </span>
+                  )}
+                  {autoClaim && (
+                    <span
+                      className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.2 border"
+                      style={{ borderColor: `${cfg.success}66`, color: '#34d399' }}
+                    >
+                      <Zap className="w-2.5 h-2.5" /> AUTO_CLAIM
+                    </span>
+                  )}
+                </div>
+
+                {lane.progress && (
+                  <div className="flex items-center gap-2.5 shrink-0 text-xs">
+                    <div
+                      className="w-28 h-1.5 border overflow-hidden"
+                      style={{ borderColor: cfg.border, backgroundColor: cfg.rootBg }}
+                    >
+                      <div
+                        className="h-full transition-all"
+                        style={{
+                          width: `${Math.min(100, pct)}%`,
+                          backgroundColor: pct >= 100 ? cfg.success : cfg.accent,
+                        }}
+                      />
+                    </div>
+                    <span style={{ color: cfg.textSecondary }}>
+                      {lane.progress.completed}/{lane.progress.total} ({pct}%)
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-5 gap-3 p-3">
+                {STATUS_ORDER.map((st) => {
+                  const cellKey = `${lane.id}::${st}`;
+                  const cellTasks = lane.columns[st] || [];
+                  const isOver = overKey === cellKey;
+
+                  return (
+                    <div
+                      key={cellKey}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setOverKey(cellKey);
+                      }}
+                      onDragLeave={() => setOverKey(null)}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setOverKey(null);
+                        const taskId = e.dataTransfer.getData('text/plain');
+                        if (taskId) onDropCell(taskId, lane.id, st, groupBy);
+                      }}
+                      className="min-h-[96px] p-2 space-y-2 border transition-colors"
+                      style={{
+                        backgroundColor: isOver ? cfg.accentSoft : cfg.rootBg,
+                        borderColor: isOver ? cfg.accent : cfg.border,
+                      }}
+                    >
+                      {cellTasks.map((task) => (
+                        <TaskCard
+                          key={task.id}
+                          task={task}
+                          agents={agents}
+                          palette={palette}
+                          compact
+                          onSelect={onSelectTask}
+                          onQuickAssign={onQuickAssign}
+                          onDragStart={handleDragStart}
+                        />
+                      ))}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};

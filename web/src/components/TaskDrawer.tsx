@@ -1,0 +1,461 @@
+import React, { useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  FileCode2,
+  GitCommitHorizontal,
+  Plus,
+  RotateCcw,
+  Trash2,
+  X,
+  Zap,
+} from 'lucide-react';
+import type { AgentConfig, CommMessage, G4Palette, Task, TaskStatus } from '../types';
+import {
+  formatDateTime,
+  G4_PALETTES,
+  getAgentColor,
+  getStatusVisual,
+  optionClass,
+  STATUS_LABELS,
+  STATUS_ORDER,
+} from '../utils/format';
+
+interface Props {
+  task: Task;
+  agents: AgentConfig[];
+  comms: CommMessage[];
+  palette: G4Palette;
+  onClose: () => void;
+  onAssign: (taskId: string, agentId: string) => Promise<void>;
+  onClaim: (taskId: string, agentId: string) => Promise<void>;
+  onRelease: (taskId: string) => Promise<void>;
+  onComplete: (taskId: string, summary: string, commits: string[]) => Promise<void>;
+  onUpdate: (
+    taskId: string,
+    patch: {
+      status?: TaskStatus;
+      progress_note?: string;
+      add_code_files?: { path: string; lines?: string }[];
+      add_git_commits?: string[];
+    }
+  ) => Promise<void>;
+  onDelete: (taskId: string) => Promise<void>;
+}
+
+export const TaskDrawer: React.FC<Props> = ({
+  task,
+  agents,
+  comms,
+  palette,
+  onClose,
+  onAssign,
+  onClaim,
+  onRelease,
+  onComplete,
+  onUpdate,
+  onDelete,
+}) => {
+  const [note, setNote] = useState('');
+  const [newFile, setNewFile] = useState('');
+  const [newCommit, setNewCommit] = useState('');
+  const [claimAgent, setClaimAgent] = useState(task.assignee || agents[0]?.id || 'agent-backend');
+  const [busy, setBusy] = useState(false);
+
+  const cfg = G4_PALETTES[palette];
+  const vis = getStatusVisual(task.effective_status, palette);
+  const taskComms = comms.filter((c) => c.task_id === task.id);
+
+  const runAction = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await fn();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/65 font-mono-geek">
+      <div className="flex-1" onClick={onClose} />
+      <div
+        className="w-full max-w-xl h-full overflow-y-auto border-l flex flex-col"
+        style={{
+          backgroundColor: cfg.panelBg,
+          borderColor: cfg.borderStrong,
+          color: cfg.textPrimary,
+        }}
+      >
+        <div
+          className="sticky top-0 z-10 flex items-start justify-between gap-3 px-5 py-3.5 border-b"
+          style={{ backgroundColor: cfg.panelBgAlt, borderColor: cfg.border }}
+        >
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-xs mb-1">
+              <span className="font-bold" style={{ color: cfg.accentText }}>
+                {task.id}
+              </span>
+              <span style={{ color: cfg.textMuted }}>{task.goal_id || 'NO_GOAL'}</span>
+              <span
+                className="text-[10.5px] px-1.5 py-0.2 border font-semibold"
+                style={{
+                  backgroundColor: vis.badgeBg,
+                  color: vis.badgeText,
+                  borderColor: vis.badgeBorder,
+                }}
+              >
+                {task.status_label_zh}
+              </span>
+            </div>
+            <h3 className="text-sm font-semibold font-sans-geek leading-snug">{task.title}</h3>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-1 border cursor-pointer hover:bg-white/10"
+            style={{ borderColor: cfg.border }}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4 flex-1 text-xs">
+          {task.is_auto_stalled && (
+            <div
+              className="flex items-start gap-2 p-3 border stalled-hatch"
+              style={{ borderColor: `${cfg.danger}88`, color: '#fb7185' }}
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold">AUTO_STALLED &gt; 72H</div>
+                <div className="opacity-85 font-sans-geek mt-0.5">
+                  已超过 {Math.round(task.stalled_hours || 0)} 小时未推进。下方追加进度日志即可自动恢复为「任务中」。
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Action Panel */}
+          <div
+            className="border p-3.5 space-y-3"
+            style={{ backgroundColor: cfg.rootBg, borderColor: cfg.border }}
+          >
+            <div className="grid grid-cols-2 gap-3">
+              <label className="space-y-1">
+                <span style={{ color: cfg.textMuted }}>ASSIGN_AGENT</span>
+                <select
+                  disabled={busy}
+                  value={task.assignee || ''}
+                  onChange={(e) => runAction(() => onAssign(task.id, e.target.value))}
+                  className="w-full px-2.5 py-1.5 border outline-none cursor-pointer"
+                  style={{ backgroundColor: cfg.panelBg, borderColor: cfg.border, color: cfg.textPrimary }}
+                >
+                  <option value="" className={optionClass(palette)}>@unassigned</option>
+                  {agents.map((a) => (
+                    <option key={a.id} value={a.id} className={optionClass(palette)}>
+                      @{a.id} ({a.name})
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="space-y-1">
+                <span style={{ color: cfg.textMuted }}>STATUS_TAG</span>
+                <select
+                  disabled={busy}
+                  value={task.effective_status}
+                  onChange={(e) =>
+                    runAction(() => onUpdate(task.id, { status: e.target.value as TaskStatus }))
+                  }
+                  className="w-full px-2.5 py-1.5 border outline-none cursor-pointer"
+                  style={{ backgroundColor: cfg.panelBg, borderColor: cfg.border, color: cfg.textPrimary }}
+                >
+                  {STATUS_ORDER.map((st) => (
+                    <option key={st} value={st} className={optionClass(palette)}>
+                      {STATUS_LABELS[st].code} · {STATUS_LABELS[st].zh}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            {task.effective_status !== 'completed' && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <div className="inline-flex">
+                  <select
+                    value={claimAgent}
+                    onChange={(e) => setClaimAgent(e.target.value)}
+                    className="px-2 py-1.5 border outline-none"
+                    style={{ backgroundColor: cfg.panelBg, borderColor: cfg.border, color: cfg.textPrimary }}
+                  >
+                    {agents.map((a) => (
+                      <option key={a.id} value={a.id} className={optionClass(palette)}>@{a.id}</option>
+                    ))}
+                  </select>
+                  <button
+                    disabled={busy}
+                    onClick={() => runAction(() => onClaim(task.id, claimAgent))}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 border border-l-0 font-bold cursor-pointer"
+                    style={{
+                      borderColor: cfg.accent,
+                      backgroundColor: cfg.accent,
+                      color: cfg.accentContrast,
+                    }}
+                  >
+                    <Zap className="w-3 h-3" /> CLAIM
+                  </button>
+                </div>
+
+                <button
+                  disabled={busy}
+                  onClick={() => runAction(() => onComplete(task.id, note || '验收完成', []))}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 border font-semibold cursor-pointer"
+                  style={{ borderColor: `${cfg.success}77`, color: cfg.successText, backgroundColor: `${cfg.success}14` }}
+                >
+                  <CheckCircle2 className="w-3 h-3" /> COMPLETE
+                </button>
+
+                {task.assignee && (
+                  <button
+                    disabled={busy}
+                    onClick={() => runAction(() => onRelease(task.id))}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 border cursor-pointer"
+                    style={{ borderColor: cfg.border, color: cfg.textMuted }}
+                  >
+                    <RotateCcw className="w-3 h-3" /> RELEASE
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Assignment & Claim Provenance */}
+          <div className="grid grid-cols-3 gap-2 text-[11px]">
+            <div className="p-2 border" style={{ borderColor: cfg.border, backgroundColor: cfg.rootBg }}>
+              <div style={{ color: cfg.textMuted }}>执行 / 分配给</div>
+              <div className="font-semibold mt-0.5" style={{ color: getAgentColor(task.assignee, agents, palette) }}>
+                {task.assignee ? `@${task.assignee}` : '未分配'}
+              </div>
+            </div>
+            <div className="p-2 border" style={{ borderColor: cfg.border, backgroundColor: cfg.rootBg }}>
+              <div style={{ color: cfg.textMuted }}>分配者 / 来源</div>
+              <div className="font-semibold mt-0.5" style={{ color: cfg.textPrimary }}>
+                {task.claim_source === 'self'
+                  ? '自主认领 (Self)'
+                  : task.assigned_by
+                  ? `@${task.assigned_by}`
+                  : '--'}
+              </div>
+            </div>
+            <div className="p-2 border" style={{ borderColor: cfg.border, backgroundColor: cfg.rootBg }}>
+              <div style={{ color: cfg.textMuted }}>认领锁定者</div>
+              <div className="font-semibold mt-0.5" style={{ color: task.claimed_by ? cfg.accentText : cfg.textMuted }}>
+                {task.claimed_by ? `@${task.claimed_by}` : '未认领'}
+              </div>
+            </div>
+          </div>
+
+          {/* Timestamps */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+            {[
+              { k: 'CREATED', v: formatDateTime(task.created_at) },
+              { k: 'STARTED', v: formatDateTime(task.started_at) },
+              { k: 'ACTIVE', v: formatDateTime(task.last_activity_at) },
+              { k: 'DONE', v: formatDateTime(task.completed_at) },
+            ].map((it) => (
+              <div
+                key={it.k}
+                className="p-2 border"
+                style={{ borderColor: cfg.border, backgroundColor: cfg.rootBg }}
+              >
+                <div style={{ color: cfg.textMuted }}>{it.k}</div>
+                <div className="font-semibold mt-0.5">{it.v}</div>
+              </div>
+            ))}
+          </div>
+
+          {/* Code Files */}
+          <div className="space-y-1.5">
+            <div className="font-semibold flex items-center gap-1.5" style={{ color: cfg.textSecondary }}>
+              <FileCode2 className="w-3.5 h-3.5" style={{ color: cfg.info }} />
+              CODE_FILES ({task.code_files?.length || 0})
+            </div>
+            {task.code_files?.map((cf) => (
+              <div
+                key={cf.path}
+                className="flex items-center justify-between px-2.5 py-1.5 border"
+                style={{ borderColor: cfg.border, backgroundColor: cfg.rootBg }}
+              >
+                <span className="truncate">
+                  {cf.path}
+                  {cf.lines ? `:${cf.lines}` : ''}
+                </span>
+                <span
+                  className="text-[10px] ml-2 shrink-0"
+                  style={{ color: cf.exists === false ? '#fb7185' : '#34d399' }}
+                >
+                  {cf.exists === false ? '[MISSING]' : '[OK]'}
+                </span>
+              </div>
+            ))}
+            <div className="flex gap-1.5">
+              <input
+                value={newFile}
+                onChange={(e) => setNewFile(e.target.value)}
+                placeholder="path/to/file.go"
+                className="flex-1 px-2.5 py-1.5 border outline-none"
+                style={{ backgroundColor: cfg.rootBg, borderColor: cfg.border, color: cfg.textPrimary }}
+              />
+              <button
+                disabled={busy || !newFile.trim()}
+                onClick={() =>
+                  runAction(async () => {
+                    await onUpdate(task.id, { add_code_files: [{ path: newFile.trim() }] });
+                    setNewFile('');
+                  })
+                }
+                className="px-2.5 border cursor-pointer"
+                style={{ borderColor: cfg.borderStrong }}
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Git Commits */}
+          <div className="space-y-1.5">
+            <div className="font-semibold flex items-center gap-1.5" style={{ color: cfg.textSecondary }}>
+              <GitCommitHorizontal className="w-3.5 h-3.5" style={{ color: cfg.accentText }} />
+              GIT_COMMITS ({task.enriched_commits?.length || 0})
+            </div>
+            {task.enriched_commits?.map((c) => (
+              <div
+                key={c.hash}
+                className="p-2.5 border"
+                style={{ borderColor: cfg.border, backgroundColor: cfg.rootBg }}
+              >
+                <div className="flex justify-between gap-2">
+                  <span className="font-bold" style={{ color: cfg.info }}>{c.short_hash}</span>
+                  <span style={{ color: cfg.textMuted }}>
+                    {c.valid ? `${c.author} @ ${formatDateTime(c.date)}` : 'UNRESOLVED_SHA'}
+                  </span>
+                </div>
+                {c.subject && <div className="mt-1 font-sans-geek">{c.subject}</div>}
+              </div>
+            ))}
+            <div className="flex gap-1.5">
+              <input
+                value={newCommit}
+                onChange={(e) => setNewCommit(e.target.value)}
+                placeholder="git commit sha..."
+                className="flex-1 px-2.5 py-1.5 border outline-none"
+                style={{ backgroundColor: cfg.rootBg, borderColor: cfg.border, color: cfg.textPrimary }}
+              />
+              <button
+                disabled={busy || !newCommit.trim()}
+                onClick={() =>
+                  runAction(async () => {
+                    await onUpdate(task.id, { add_git_commits: [newCommit.trim()] });
+                    setNewCommit('');
+                  })
+                }
+                className="px-2.5 border cursor-pointer"
+                style={{ borderColor: cfg.borderStrong }}
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Append Progress */}
+          <div className="space-y-1.5">
+            <div className="font-semibold" style={{ color: cfg.textSecondary }}>
+              APPEND_PROGRESS_LOG
+            </div>
+            <div className="flex gap-1.5">
+              <input
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="输入推进日志（自动刷新 last_activity_at）..."
+                className="flex-1 px-2.5 py-1.5 border outline-none font-sans-geek"
+                style={{ backgroundColor: cfg.rootBg, borderColor: cfg.border, color: cfg.textPrimary }}
+              />
+              <button
+                disabled={busy || !note.trim()}
+                onClick={() =>
+                  runAction(async () => {
+                    await onUpdate(task.id, { progress_note: note.trim() });
+                    setNote('');
+                  })
+                }
+                className="px-3 border font-bold cursor-pointer"
+                style={{
+                  borderColor: cfg.accent,
+                  backgroundColor: cfg.accent,
+                  color: cfg.accentContrast,
+                }}
+              >
+                LOG
+              </button>
+            </div>
+          </div>
+
+          {/* Raw Markdown */}
+          <div className="space-y-1">
+            <div className="flex justify-between text-[11px]" style={{ color: cfg.textMuted }}>
+              <span>RAW_MARKDOWN</span>
+              <span className="truncate max-w-[260px]">{task.file_path}</span>
+            </div>
+            <pre
+              className="p-3 border whitespace-pre-wrap leading-relaxed overflow-x-auto text-[11.5px]"
+              style={{ borderColor: cfg.border, backgroundColor: cfg.rootBg }}
+            >
+              {task.body || '(empty)'}
+            </pre>
+          </div>
+
+          {/* Linked Comms */}
+          {taskComms.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="font-semibold" style={{ color: cfg.textSecondary }}>
+                TASK_COMMS ({taskComms.length})
+              </div>
+              {taskComms.map((c) => (
+                <div
+                  key={c.id}
+                  className="p-2.5 border space-y-1"
+                  style={{ borderColor: cfg.border, backgroundColor: cfg.rootBg }}
+                >
+                  <div className="flex justify-between">
+                    <span style={{ color: getAgentColor(c.from_agent, agents, palette) }}>
+                      @{c.from_agent} -&gt; @{c.to_agent}
+                    </span>
+                    <span style={{ color: cfg.textMuted }}>{formatDateTime(c.created_at)}</span>
+                  </div>
+                  <div className="font-sans-geek whitespace-pre-wrap">{c.body}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="pt-3 border-t flex justify-end" style={{ borderColor: cfg.border }}>
+            <button
+              disabled={busy}
+              onClick={() =>
+                runAction(async () => {
+                  if (window.confirm(`确认删除任务 ${task.id}？`)) {
+                    await onDelete(task.id);
+                    onClose();
+                  }
+                })
+              }
+              className="inline-flex items-center gap-1 cursor-pointer"
+              style={{ color: '#fb7185' }}
+            >
+              <Trash2 className="w-3.5 h-3.5" /> RM_TASK_FILE
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

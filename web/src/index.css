@@ -1,0 +1,101 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #0a0a0c;
+    color: #f4f4f6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .font-mono-geek {
+    font-family: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  .font-display-geek {
+    font-family: 'Space Grotesk', 'JetBrains Mono', 'PingFang SC', sans-serif;
+  }
+
+  .font-sans-geek {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  }
+}
+
+/* Subtle industrial dot-matrix canvas (dark) */
+.dot-matrix-bg {
+  background-color: #0a0a0c;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.065) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+/* Pure white dot-matrix canvas (light) */
+.dot-matrix-light {
+  background-color: #ffffff;
+  background-image: radial-gradient(rgba(9, 9, 11, 0.085) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+/* Subtle diagonal hazard hatch for >3d stalled warnings */
+.stalled-hatch {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(225, 29, 72, 0.08) 0px,
+    rgba(225, 29, 72, 0.08) 6px,
+    transparent 6px,
+    transparent 12px
+  );
+}
+
+/* Silky Marvel Sacred Timeline energy flow animation */
+@keyframes timelineFlow {
+  0% {
+    stroke-dashoffset: 180;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.timeline-flow {
+  animation: timelineFlow 5.5s linear infinite;
+}
+
+.timeline-flow-slow {
+  animation: timelineFlow 9s linear infinite;
+}
+
+@keyframes pulseRing {
+  0%, 100% {
+    opacity: 0.28;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.65;
+    transform: scale(1.16);
+  }
+}
+
+.nexus-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pulseRing 3s ease-in-out infinite;
+}
+
+/* Sharp thin scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(161, 161, 170, 0.22);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(161, 161, 170, 0.42);
+}
