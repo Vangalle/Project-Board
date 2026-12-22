@@ -62,8 +62,8 @@ flowchart LR
 
 ## 核心功能一览
 
-### 1. 六大视图 · 工业极客风 Web UI（4 套可切换配色）
-内置 **4 套精心打磨的工业极客风配色**（顶部一键切换或按 `[` / `]` 秒切）：
+### 1. 六大视图 · 工业极客风 Web UI（4 套可切换配色 + 中英双语切换）
+内置 **4 套精心打磨的工业极客风配色**（顶部一键切换或按 `[` / `]` 秒切）与 **中英双语界面（顶部 `EN / 中` 一键切换，支持 `?lang=en|zh`）**：
 - `BRAUN·橙黑`（默认碳黑 + Braun 安全橙 + 冰青 + LED 翠绿）
 - `TVA·流金暗黑`（黑曜石 + 流金琥珀光轨）
 - `TITANIUM·钛灰`（冷钛灰单色 + 电光青柠）
@@ -104,33 +104,121 @@ flowchart LR
 
 ---
 
-## 快速开始
+## 快速开始（零基础全平台安装指南）
 
-### 前置依赖
-- **Go 1.24+**（编译后端单二进制）
-- **Node.js 20+ & pnpm**（编译 Web UI 静态资源）
-- 可选：本机或 WSL 中安装 `codex` 和/或 `pi`
+> 即使你之前从未装过 Go 或 Node.js，按下面步骤 3 分钟即可跑起来。
 
-### 1. 克隆并构建
+### 步骤 0：安装前置环境（Go 1.24+ & Node.js 20+ & pnpm）
+
+#### 1) 安装 Go（1.24 或更高版本）
+
+- **macOS**：
+  - 方式一（Homebrew，推荐）：
+    ```bash
+    brew install go
+    ```
+  - 方式二（无 Homebrew）：前往 [go.dev/dl](https://go.dev/dl/)（国内镜像：[golang.google.cn/dl](https://golang.google.cn/dl/)）下载对应芯片的 `.pkg` 安装包（Apple Silicon 选 `arm64`，Intel 选 `amd64`），双击一路下一步即可。
+
+- **Windows（PowerShell / CMD）**：
+  - 方式一（Win10/Win11 自带 `winget`，推荐）：
+    ```powershell
+    winget install --id GoLang.Go -e
+    ```
+  - 方式二（图形安装包）：前往 [go.dev/dl](https://go.dev/dl/)（国内镜像：[golang.google.cn/dl](https://golang.google.cn/dl/)）下载 `go1.xx.x.windows-amd64.msi`，双击安装。
+  - **注意**：安装完成后请**关闭并重新打开终端（PowerShell）**，使 `PATH` 生效。
+
+- **Linux（Ubuntu / Debian / WSL）**：
+  > 注意：很多 Ubuntu/Debian 默认源里的 `apt install golang` 版本过旧（< 1.24），**请使用官方二进制包**：
+  ```bash
+  # 以 amd64 为例（ARM 服务器请将 amd64 替换为 arm64）
+  curl -LO https://go.dev/dl/go1.24.4.linux-amd64.tar.gz
+  sudo rm -rf /usr/local/go
+  sudo tar -C /usr/local -xzf go1.24.4.linux-amd64.tar.gz
+
+  # 写入 PATH（bash 用户改 ~/.bashrc，zsh 用户改 ~/.zshrc）
+  echo 'export PATH="/usr/local/go/bin:$PATH"' >> ~/.bashrc
+  source ~/.bashrc
+  ```
+
+- **验证 Go 是否安装成功 &（中国大陆用户推荐）配置国内代理加速**：
+  ```bash
+  go version
+  # 应输出类似：go version go1.24.x ...
+
+  # 如果你在国内网络环境，强烈建议配置 GOPROXY，否则拉取依赖可能超时：
+  go env -w GOPROXY=https://goproxy.cn,direct
+  ```
+
+#### 2) 安装 Node.js（20+）与 pnpm（用于编译前端界面）
+
+- **macOS**：
+  ```bash
+  brew install node
+  npm install -g pnpm
+  ```
+- **Windows（PowerShell）**：
+  ```powershell
+  winget install --id OpenJS.NodeJS.LTS -e
+  # 重开 PowerShell 后执行：
+  npm install -g pnpm
+  ```
+  > 也可直接从 [nodejs.org](https://nodejs.org/) 下载 LTS 安装包安装。
+- **Linux / WSL（Ubuntu / Debian）**：
+  ```bash
+  curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+  sudo apt-get install -y nodejs
+  sudo npm install -g pnpm
+  ```
+- **验证安装**：
+  ```bash
+  node -v   # 应 >= v20.x
+  pnpm -v   # 应输出版本号
+  ```
+  > （国内网络如果 `pnpm install` 慢，可执行：`pnpm config set registry https://registry.npmmirror.com`）
+
+- **可选依赖**：如需使用「06 Agent 控制台」直接调度本地或 WSL 编程 Agent，按需安装 `codex` 和/或 `pi` 即可（不装也不影响看板、泳道、时间线、目标树图、协作消息与 MCP 服务）。
+
+---
+
+### 步骤 1：克隆仓库并构建
 
 ```bash
 git clone https://github.com/Vangalle/Project-Board.git
 cd Project-Board
-
-# 编译后端（macOS / Linux）
-make build
-
-# 如需编译 Windows 版本（产出 bin/pboard.exe）
-make build-windows
-
-# 构建 Web UI 静态包（产出 web/dist）
-make build-web
 ```
 
-### 2. 一键运行示范项目
+**macOS / Linux / WSL**：
+```bash
+# 编译后端单二进制（产出 bin/pboard）
+make build
+# 等价于：go build -trimpath -ldflags="-s -w" -o bin/pboard ./cmd/pboard
+
+# 构建 Web UI 静态资源（产出 web/dist）
+make build-web
+# 等价于：cd web && pnpm install && pnpm build && cd ..
+```
+
+**Windows（PowerShell，无需安装 `make`）**：
+```powershell
+# 编译后端单二进制（产出 bin\pboard.exe）
+go build -trimpath -ldflags="-s -w" -o bin\pboard.exe .\cmd\pboard
+
+# 构建 Web UI 静态资源（产出 web\dist）
+cd web
+pnpm install
+pnpm build
+cd ..
+```
+
+> 也可在 macOS / Linux 上直接交叉编译 Windows 版本：`make build-windows`（产出 `bin/pboard.exe`）。
+
+---
+
+### 步骤 2：一键运行示范项目
 
 仓库自带完整的示范项目 [`examples/demo-project`](./examples/demo-project)（包含分支/汇合时间线、5 种状态含超过 3 天自动搁置示例、协作消息以及 `codex` / `pi` / `merger` Agent 模板）：
 
+**macOS / Linux / WSL**：
 ```bash
 ./bin/pboard serve \
   --index ./examples/demo-project/project-board.index.md \
@@ -138,22 +226,55 @@ make build-web
   --addr :8080
 ```
 
-打开浏览器访问：**http://127.0.0.1:8080**
+**Windows（PowerShell）**：
+```powershell
+.\bin\pboard.exe serve `
+  --index .\examples\demo-project\project-board.index.md `
+  --ui-dir .\web\dist `
+  --addr :8080
+```
 
-### 3. 在你自己的项目中初始化
+打开浏览器访问：**http://127.0.0.1:8080**（可在顶部随时切换 **4 套主题** 与 **`EN / 中` 双语界面**）。
 
+---
+
+### 步骤 3：在你自己的项目中初始化
+
+**macOS / Linux / WSL**：
 ```bash
-# 在目标项目根目录生成 project-board.index.md 与 .pboard/ 目录
+# 1. 在目标项目根目录生成 project-board.index.md 与 .pboard/ 目录
 ./bin/pboard init --dir /path/to/your-project --title "我的项目"
 
-# 启动看板与 MCP HTTP 服务
+# 2. 启动看板与 MCP HTTP 服务
 ./bin/pboard serve \
   --index /path/to/your-project/project-board.index.md \
   --ui-dir /path/to/Project-Board/web/dist \
   --addr :8080
 ```
 
+**Windows（PowerShell）**：
+```powershell
+# 1. 初始化你的项目
+.\bin\pboard.exe init --dir D:\Projects\my-app --title "My App"
+
+# 2. 启动看板与 MCP HTTP 服务
+.\bin\pboard.exe serve `
+  --index D:\Projects\my-app\project-board.index.md `
+  --ui-dir .\web\dist `
+  --addr :8080
+```
+
 > 默认情况下，`project-board.index.md` 所在的目录即为项目范围（`scope: "."`），也可在 frontmatter 中自定义 `scope` 指向任意代码根目录。
+
+### 常见问题排查（FAQ）
+
+| 问题 | 解决方法 |
+|---|---|
+| 执行 `go version` 提示 `command not found` / 不是内部或外部命令 | 安装完 Go 后**关闭并重新打开终端**；Linux/WSL 检查 `/usr/local/go/bin` 是否已加入 `~/.bashrc` 或 `~/.zshrc`。 |
+| `go build` 卡住或报 `proxy.golang.org` 连接超时 | 执行 `go env -w GOPROXY=https://goproxy.cn,direct` 后重试。 |
+| Windows 下运行 `make build` 报错 | Windows 默认没有 `make`，请直接使用上方「Windows（PowerShell）」中的 `go build` 与 `pnpm build` 命令。 |
+| 端口 `:8080` 已被占用 | 将 `--addr :8080` 改为其他端口（例如 `--addr :9090`），然后访问 `http://127.0.0.1:9090`。 |
+| 升级代码后界面没有变化 | 重新运行一次 `cd web && pnpm build` 刷新 `web/dist`，浏览器强刷即可。 |
 
 ---
 
