@@ -1,50 +1,65 @@
+<div align="center">
+
 # Project-Board (`pboard`)
 
-> **面向多 AI Agent 协同的高性能、纯文件驱动项目管理系统**  
-> 硬程序单二进制 Go 后端 + 严格 Markdown/YAML 文件协议 + 官方 MCP Server + `codex` / `pi` 控制面板（原生 & WSL 同等支持）+ 工业极客风实时 Web 看板
+**High-Performance, File-First Project Control Plane for Multi-Agent Engineering**
+
+Single Go binary · Markdown + YAML source of truth · Official MCP Server · `codex` & `pi` Control Deck (Native & WSL) · Real-Time Industrial Web UI (`EN / 中文`)
 
 [![Go](https://img.shields.io/badge/Go-1.24+-00ADD8?logo=go&logoColor=white)](https://go.dev/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
 [![MCP](https://img.shields.io/badge/MCP-Official%20Go%20SDK-10b981)](https://modelcontextprotocol.io/)
-[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows%20%2B%20WSL-18181b)](#跨平台与-windows--wsl-支持)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows%20%2B%20WSL-18181b)](#cross-platform--windows--wsl-support)
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0%20%28NO%20CLAUDE%29-red.svg)](./LICENSE)
 
----
+**English** | [简体中文](./README.zh-CN.md)
 
-## 为什么做 Project-Board？
-
-当多个编程 Agent（如终端里的主控 Agent、`codex`、`pi`）并行推进同一个代码仓库时，传统面向人类的 SaaS 看板既笨重又难以让 Agent 读写，而纯聊天记录很快就会丢失全局目标、任务进度和分支状态。
-
-**Project-Board** 用最极简、极速的方式解决这个问题：
-
-- **文件即唯一真相源（Single Source of Truth）**：总目标、分目标、任务卡、Agent 间交接消息全部以标准 `Markdown + YAML Frontmatter` 文件存储在仓库内，对人类透明、对 LLM 友好、天然融入 Git 历史。
-- **零数据库、亚毫秒渲染**：单二进制 Go 后端通过 `fsnotify` 防抖监听磁盘文件变化并维护内存快照，通过 **SSE（Server-Sent Events）** 实时推送到网页端；哪怕终端里的 Agent 直接编辑 `.md` 文件，看板也会在毫秒内刷新。
-- **硬程序 + 严格 Prompt 双轮驱动**：既提供官方 **MCP Server（stdio & Streamable HTTP）**、**CLI** 与 **REST API**，也内置标准化 **Agent 协议 Prompt** 和格式校验器（`pboard validate`）。
+</div>
 
 ---
 
-## 系统架构
+## Live Demo
+
+[![Watch Full 1080p HD Live Demo (48s, with Soundtrack)](./docs/demo-preview.gif)](https://github.com/Vangalle/Project-Board/releases/download/v0.1.0/project-board-promo-x.mp4)
+
+> **Click the preview above** to watch/download the full **1080p HD 48-second live demo with soundtrack** ([`project-board-promo-x.mp4`](https://github.com/Vangalle/Project-Board/releases/download/v0.1.0/project-board-promo-x.mp4)): live terminal `pboard task claim` → real-time SSE Kanban update, Git-commit provenance drawer, Dark/Pure-White theme toggle, >72h auto-stalled swimlanes, branching Timeline hover lineage, Git Worktree init, 481-model live scanner, and Native/WSL runtime parity.
+
+---
+
+## Why Project-Board?
+
+When multiple AI coding agents (your terminal lead agent, `codex`, `pi`, etc.) work in parallel on the same codebase, traditional SaaS boards are slow and opaque to agents, while raw terminal chat scrollback quickly loses project goals, task ownership, and branch status.
+
+**Project-Board** solves this with a brutally fast, transparent design:
+
+- **Files as Single Source of Truth**: Overall project goal, sub-goals, tasks, and inter-agent messages live directly inside your repo as deterministic `Markdown + YAML Frontmatter` files — human-readable, LLM-native, and naturally tracked in Git.
+- **Zero Database, Sub-Millisecond Sync**: A single Go binary watches your workspace with debounced `fsnotify`, keeps an in-memory snapshot, and streams updates over **SSE (Server-Sent Events)**. Even if a terminal agent edits a `.md` file directly, the web console updates in milliseconds.
+- **Hard Software + Strict Agent Protocol**: Exposes an official **MCP Server (stdio & Streamable HTTP)**, **CLI**, and **REST API**, backed by a canonical **Agent Protocol Prompt** and schema/DAG validator (`pboard validate`).
+
+---
+
+## Architecture
 
 ```mermaid
 flowchart LR
-    subgraph FS["文件介质 (Single Source of Truth)"]
-        IDX["project-board.index.md<br/>总目标 · Scope · Agent 配置"]
-        GOALS[".pboard/goals/*.md<br/>分目标 · 树形层级 · 时间线继承"]
-        TASKS[".pboard/tasks/*.md<br/>任务状态 · 分配/认领 · 代码与 Commit"]
-        COMMS[".pboard/comms/*.md<br/>Agent 协作留言与交接记录"]
+    subgraph FS["File Medium (Single Source of Truth)"]
+        IDX["project-board.index.md<br/>North Star · Scope · Agents"]
+        GOALS[".pboard/goals/*.md<br/>Sub-Goals · Tree & Timeline DAG"]
+        TASKS[".pboard/tasks/*.md<br/>Status · Assignee/Claim · Code & Commits"]
+        COMMS[".pboard/comms/*.md<br/>Agent Messages & Handoffs"]
     end
 
-    subgraph ENGINE["pboard 单二进制 Go 后端"]
-        STORE["原子文件存储 + 内存快照<br/>fsnotify 热重载 + 72h 自动搁置检测"]
-        GIT["Git Commit 缓存解析<br/>轻量 Worktree 管理 & 冲突预检"]
-        RUNNER["Agent Runner (codex / pi)<br/>Native & WSL 同等调度 + 模型扫描"]
-        SSE["REST API + SSE 实时广播"]
-        MCP["官方 MCP Server<br/>(stdio & /mcp HTTP)"]
+    subgraph ENGINE["pboard Single Go Binary"]
+        STORE["Atomic File Store + Memory Snapshot<br/>fsnotify Hot Reload + 72h Auto-Stalled"]
+        GIT["Git Commit Cache<br/>Lightweight Worktrees & Conflict Preflight"]
+        RUNNER["Agent Runner (codex / pi)<br/>Native & WSL Parity + Model Scanner"]
+        SSE["REST API + Live SSE Broker"]
+        MCP["Official MCP Server<br/>(stdio & /mcp HTTP)"]
     end
 
-    subgraph CLIENTS["Web 控制台 & 终端 Agent"]
-        WEB["工业极客风 Web UI<br/>看板 · 泳道 · 时间线 · 树图 · 协作消息 · Agent 控制台"]
-        AGENTS["终端 / 外部编程 Agent<br/>(Codex · Pi · Claude · Antigravity 等)"]
+    subgraph CLIENTS["Web Console & Terminal Agents"]
+        WEB["Industrial Ops Web UI (EN / 中文)<br/>Kanban · Swimlanes · Timeline · Tree · Messages · Agent Deck"]
+        AGENTS["Terminal / External Agents<br/>(Codex · Pi · Antigravity · etc.)"]
     end
 
     FS <--> STORE
@@ -53,172 +68,169 @@ flowchart LR
     STORE --> SSE
     STORE <--> MCP
     SSE <--> WEB
-    RUNNER -->|实时 JSONL 流| SSE
+    RUNNER -->|Live JSONL Stream| SSE
     MCP <--> AGENTS
-    FS <-. 直接读写 .-> AGENTS
+    FS <-. Direct Read/Write .-> AGENTS
 ```
 
 ---
 
-## 核心功能一览
+## Core Features
 
-### 1. 六大视图 · 工业极客风 Web UI（4 套可切换配色 + 中英双语切换）
-内置 **4 套精心打磨的工业极客风配色**（顶部一键切换或按 `[` / `]` 秒切）与 **中英双语界面（顶部 `EN / 中` 一键切换，支持 `?lang=en|zh`）**：
-- `BRAUN·橙黑`（默认碳黑 + Braun 安全橙 + 冰青 + LED 翠绿）
-- `TVA·流金暗黑`（黑曜石 + 流金琥珀光轨）
-- `TITANIUM·钛灰`（冷钛灰单色 + 电光青柠）
-- `PURE·纯白`（`#ffffff` 纯净白底 + 中性冷灰精密线框）
+### 1. Six Operational Views · 4 Switchable Themes · Bilingual (`EN / 中`)
+Built-in **4 industrial themes** (top switcher or `[` / `]` keys) and instant **`EN / 中` bilingual toggle** (`?lang=en|zh`):
+- **`BRAUN`** — Carbon dark + Braun safety orange + ice cyan + LED emerald
+- **`TVA GOLD`** — Obsidian dark + molten amber timeline glow
+- **`TITANIUM`** — Cool titanium monochrome + electric lime signal
+- **`PURE WHITE`** — Pure `#ffffff` canvas + crisp neutral hairlines
 
-支持全键盘快捷键（`1`–`6` 切视图、`n` 新建任务、`g` 新建分目标、`p` 协议与校验、`r` 强制重载、`Esc` 关闭弹窗）：
+Full keyboard navigation (`1`–`6` views, `n` new task, `g` new sub-goal, `p` protocol/validator, `r` reload, `Esc` close):
 
-| 视图 | 快捷键 | 核心能力 |
+| View | Key | Highlights |
 |---|---|---|
-| **01 看板** | `1` | 5 列规范状态拖拽流转、按分目标/Agent/关键词筛选、卡片内联指派 Agent、代码文件与 Git Commit 徽标 |
-| **02 泳道** | `2` | 支持按 **分目标 / Agent / 优先级** 切换；**「按 Agent 泳道」拖入卡片即自动分配并触发认领** |
-| **03 时间线** | `3` | 丝滑相切 S 曲线分支/汇合时间线、Nexus 进度环节点、悬停高亮上下游继承血缘、拖拽平移与缩放 |
-| **04 目标树图** | `4` | 「项目总目标 → 分目标 → 任务」逐层完成度汇总，支持 **SVG 树形图** 与 **可折叠大纲树** 一键切换 |
-| **05 协作消息** | `5` | `.pboard/comms/*.md` Agent 文件留言板（任务交接、分配与认领回执、阻塞告警、代码评审、合并报告） |
-| **06 Agent 控制台** | `6` | `codex` / `pi` 实例池、自动扫描本机与 WSL 支持模型、轻量 Worktree 隔离、Merge Agent 合并、SSE 实时日志流 |
+| **01 Kanban** | `1` | 5 canonical columns with drag-and-drop, filter by Goal/Agent/keyword, inline `@agent` assignment, code file & Git commit badges |
+| **02 Swimlanes** | `2` | Group by **Goal / Agent / Priority**; **dropping a card into an Agent lane assigns & triggers auto-claim** |
+| **03 Timeline** | `3` | Tangent-continuous S-curve branching & merging DAG, glowing progress orbs, hover lineage illumination, pan & zoom |
+| **04 Goal Tree** | `4` | `Project → Sub-Goals → Tasks` progress roll-up in both **SVG Graph** and **collapsible Outline** modes |
+| **05 Messages** | `5` | `.pboard/comms/*.md` file-backed inter-agent bulletin board (handoffs, claim acks, blockers, reviews, merge reports) |
+| **06 Agent Deck** | `6` | `codex` & `pi` agent pool, live model scanner (Native & WSL), lightweight Git worktrees, Merge Agent, live SSE log console |
 
-### 2. 五种规范任务进度 Tag + 3 天自动「已搁置」
-- **`unassigned`（未分配）** · **`assigned`（已分配/未开始）** · **`in_progress`（任务中）** · **`stalled`（已搁置）** · **`completed`（已完成）**。
-- **自动搁置引擎**：任务处于 `in_progress` 且超过 `stalled_after_hours`（默认 **72 小时 / 3 天**）无活动记录时，系统自动判定为 `已搁置` 并高亮显示搁置时长；一旦有新进度或 Commit 更新，自动恢复为 `任务中`。
-- **完整分配与认领溯源**：记录 `assignee`（执行者）、`assigned_by`（分配者）与 `claimed_by`（认领锁定者）。即便你在终端里直接让某个 Agent 自主认领任务（通过 MCP、CLI 或直接编辑 `.md` 文件），看板也会毫秒级刷新并清晰标注 **`@<agent-id>` + `自主认领`** 或 **`by @<分配者>`**。
+### 2. Five Canonical Status Tags + 72h Auto-Stalled Guard
+- **`unassigned`** · **`assigned`** · **`in_progress`** · **`stalled`** · **`completed`**.
+- **Automatic Stall Detection**: Any `in_progress` task idle longer than `stalled_after_hours` (default **72h / 3 days**) is automatically flagged as **`Stalled`** with elapsed time and resumes `In Progress` as soon as new progress or a commit lands.
+- **Full Ownership Provenance**: Tracks `assignee`, `assigned_by`, and `claimed_by`. Even when an agent in your terminal self-claims a task via MCP, CLI, or direct `.md` edit, the board updates live and clearly labels **`@<agent-id>` + `Self-Claimed`** or **`by @<assigner>`**.
 
-### 3. `codex` & `pi` 控制面板 + 自动模型扫描
-- **原生支持 `codex` 与 `pi`**：自动探测本机二进制路径与版本，支持按 Agent 独立配置 `sandbox`（codex）或 `--tools` / `--thinking`（pi）、附加角色 Prompt、暂停接单开关与单 Agent 并发锁。
-- **自动扫描可用模型（无需手敲）**：
-  - `pi`：自动调用 `pi --list-models` 扫描所有已配置 Provider 的可用模型（含上下文长度与 Thinking 标记）。
-  - `codex`：自动读取 `~/.codex/config.toml`（仅读取 `model` 字段）与 `~/.codex/models_cache.json` 列出可用模型并标注默认模型。
-  - 扫描过程**绝不读取或暴露任何 API Key / 凭证**。
-- **实时流式终端**：通过 SSE 实时推送 `codex exec --json` / `pi --mode json --no-session` 输出，支持 **`STRUCTURED` 结构化事件流** 与 **`RAW` 原始日志** 一键切换，支持随时强停并释放任务认领。
+### 3. `codex` & `pi` Control Deck + Live Model Scanner
+- **First-class `codex` and `pi` support**: Auto-probes local & WSL binaries/versions, per-agent `sandbox` (`codex`) or `--tools`/`--thinking` (`pi`), custom system prompt append, pause switch, and per-agent concurrency lock.
+- **Live Auto-Scanned Model Picker (Zero Manual Typing)**:
+  - `pi`: Runs `pi --list-models` to discover all configured providers & models (with context window and `THINK` badges).
+  - `codex`: Reads `~/.codex/config.toml` (`model` field only) and `~/.codex/models_cache.json`.
+  - **Never reads or exposes API keys or credentials.**
+- **Live Streaming Console**: Streams `codex exec --json` / `pi --mode json --no-session` over SSE with instant **`STRUCTURED`** / **`RAW`** toggle and one-click **Stop & Release**.
 
-### 4. 轻量 Worktree 隔离 + Merge Agent 合并协调
-- **零冗余工作区隔离**：配置为 `isolation: worktree` 的 Agent 会在 `<repo>/.pboard-worktrees/<agent-id>`（分支 `pboard/<agent-id>`）运行——与主仓共享 `.git` 对象库，不重复占用历史空间，并自动写入 `.git/info/exclude` 保持 `git status` 干净。
-- **零接触冲突预检**：通过 `git merge-tree --write-tree` 实时预判每个隔离分支是 `CLEAN` 还是 `CONFLICT`。
-- **Merge Agent 合并 + 自动清理**：可一键唤起指定的 **Merge Agent**（如 `codex-merger`）将隔离分支合并到主分支、按语义解决冲突并跑测试验证，合并成功后自动清理临时 Worktree 与分支（无冲突时也支持一键零 LLM 快速 Git 合并）。
+### 4. Lightweight Worktrees + Merge Agent Coordinator
+- **Zero-Bloat Isolation**: Agents set to `isolation: worktree` run in `<repo>/.pboard-worktrees/<agent-id>` (`pboard/<agent-id>`), sharing `.git` object storage and automatically adding `.pboard-worktrees/` to `.git/info/exclude`.
+- **Non-Destructive Conflict Preflight**: Uses `git merge-tree --write-tree` to preview `CLEAN` vs `CONFLICT` before touching your working tree.
+- **Merge Agent + Auto-Cleanup**: Dispatch a dedicated **Merge Agent** (e.g. `codex-merger`) to resolve conflicts semantically, verify tests, merge into `main`, and prune temporary worktrees/branches — or use one-click **Fast Git Merge** when clean.
 
-### 5. 跨平台与 Windows + WSL 支持
-- 单二进制原生支持 **macOS / Linux / Windows**（`make build-windows` 直接产出 `bin/pboard.exe`）。
-- **Windows 原生与 WSL 同等地位**：每个 Agent 可独立选择 `runtime: native`（Windows 本机）或 `runtime: wsl`（指定 WSL 发行版如 `Ubuntu`），后端自动探测两端 `codex` / `pi` 与可用模型，并自动完成 `D:\Proj` / `\\wsl.localhost\Ubuntu\...` ↔ `/mnt/d/Proj` / `/home/...` 路径转换。
+### 5. Cross-Platform & Windows + WSL Support
+- Single native binary for **macOS / Linux / Windows** (`bin/pboard.exe`).
+- **Windows Native & WSL as First-Class Equals**: Each agent independently selects `runtime: native` or `runtime: wsl` (optional `wsl_distro` like `Ubuntu`). Automatically translates paths between `D:\Proj` / `\\wsl.localhost\Ubuntu\...` and `/mnt/d/Proj` / `/home/...`.
 
 ---
 
-## 快速开始（零基础全平台安装指南）
+## Quick Start (Zero-to-Running Guide for All Platforms)
 
-> 即使你之前从未装过 Go 或 Node.js，按下面步骤 3 分钟即可跑起来。
+> Never installed Go or Node.js before? Follow Step 0 below — takes ~3 minutes.
 
-### 步骤 0：安装前置环境（Go 1.24+ & Node.js 20+ & pnpm）
+### Step 0: Install Prerequisites (Go 1.24+, Node.js 20+, pnpm)
 
-#### 1) 安装 Go（1.24 或更高版本）
+#### 1) Install Go (1.24 or newer)
 
-- **macOS**：
-  - 方式一（Homebrew，推荐）：
+- **macOS**:
+  - With Homebrew (recommended):
     ```bash
     brew install go
     ```
-  - 方式二（无 Homebrew）：前往 [go.dev/dl](https://go.dev/dl/)（国内镜像：[golang.google.cn/dl](https://golang.google.cn/dl/)）下载对应芯片的 `.pkg` 安装包（Apple Silicon 选 `arm64`，Intel 选 `amd64`），双击一路下一步即可。
+  - Without Homebrew: Download the `.pkg` installer from [go.dev/dl](https://go.dev/dl/) (`arm64` for Apple Silicon, `amd64` for Intel) and run it.
 
-- **Windows（PowerShell / CMD）**：
-  - 方式一（Win10/Win11 自带 `winget`，推荐）：
+- **Windows (PowerShell / CMD)**:
+  - With `winget` (built into Windows 10/11, recommended):
     ```powershell
     winget install --id GoLang.Go -e
     ```
-  - 方式二（图形安装包）：前往 [go.dev/dl](https://go.dev/dl/)（国内镜像：[golang.google.cn/dl](https://golang.google.cn/dl/)）下载 `go1.xx.x.windows-amd64.msi`，双击安装。
-  - **注意**：安装完成后请**关闭并重新打开终端（PowerShell）**，使 `PATH` 生效。
+  - Or download `go1.xx.x.windows-amd64.msi` from [go.dev/dl](https://go.dev/dl/) and double-click to install.
+  - **Important**: Close and reopen PowerShell after installing so `PATH` refreshes.
 
-- **Linux（Ubuntu / Debian / WSL）**：
-  > 注意：很多 Ubuntu/Debian 默认源里的 `apt install golang` 版本过旧（< 1.24），**请使用官方二进制包**：
+- **Linux / WSL (Ubuntu / Debian)**:
+  > Note: Distro `apt install golang` is often older than 1.24. Install the official binary tarball:
   ```bash
-  # 以 amd64 为例（ARM 服务器请将 amd64 替换为 arm64）
+  # Replace amd64 with arm64 on ARM machines
   curl -LO https://go.dev/dl/go1.24.4.linux-amd64.tar.gz
   sudo rm -rf /usr/local/go
   sudo tar -C /usr/local -xzf go1.24.4.linux-amd64.tar.gz
 
-  # 写入 PATH（bash 用户改 ~/.bashrc，zsh 用户改 ~/.zshrc）
+  # Add to PATH (use ~/.zshrc if using zsh)
   echo 'export PATH="/usr/local/go/bin:$PATH"' >> ~/.bashrc
   source ~/.bashrc
   ```
 
-- **验证 Go 是否安装成功 &（中国大陆用户推荐）配置国内代理加速**：
+- **Verify Go**:
   ```bash
   go version
-  # 应输出类似：go version go1.24.x ...
-
-  # 如果你在国内网络环境，强烈建议配置 GOPROXY，否则拉取依赖可能超时：
-  go env -w GOPROXY=https://goproxy.cn,direct
+  # Expected: go version go1.24.x ...
   ```
+  *(Optional — mainland China network mirror: `go env -w GOPROXY=https://goproxy.cn,direct`)*
 
-#### 2) 安装 Node.js（20+）与 pnpm（用于编译前端界面）
+#### 2) Install Node.js (20+) & pnpm
 
-- **macOS**：
+- **macOS**:
   ```bash
   brew install node
   npm install -g pnpm
   ```
-- **Windows（PowerShell）**：
+- **Windows (PowerShell)**:
   ```powershell
   winget install --id OpenJS.NodeJS.LTS -e
-  # 重开 PowerShell 后执行：
+  # Reopen PowerShell, then:
   npm install -g pnpm
   ```
-  > 也可直接从 [nodejs.org](https://nodejs.org/) 下载 LTS 安装包安装。
-- **Linux / WSL（Ubuntu / Debian）**：
+  *(Or install LTS directly from [nodejs.org](https://nodejs.org/).)*
+- **Linux / WSL (Ubuntu / Debian)**:
   ```bash
   curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
   sudo apt-get install -y nodejs
   sudo npm install -g pnpm
   ```
-- **验证安装**：
+- **Verify**:
   ```bash
-  node -v   # 应 >= v20.x
-  pnpm -v   # 应输出版本号
+  node -v   # >= v20.x
+  pnpm -v
   ```
-  > （国内网络如果 `pnpm install` 慢，可执行：`pnpm config set registry https://registry.npmmirror.com`）
 
-- **可选依赖**：如需使用「06 Agent 控制台」直接调度本地或 WSL 编程 Agent，按需安装 `codex` 和/或 `pi` 即可（不装也不影响看板、泳道、时间线、目标树图、协作消息与 MCP 服务）。
+- **Optional**: Install `codex` and/or `pi` if you want to launch/manage agents directly from the **06 Agent Deck** tab (all other views, CLI, and MCP work standalone without them).
 
 ---
 
-### 步骤 1：克隆仓库并构建
+### Step 1: Clone & Build
 
 ```bash
 git clone https://github.com/Vangalle/Project-Board.git
 cd Project-Board
 ```
 
-**macOS / Linux / WSL**：
+**macOS / Linux / WSL**:
 ```bash
-# 编译后端单二进制（产出 bin/pboard）
+# Build Go backend single binary (-> bin/pboard)
 make build
-# 等价于：go build -trimpath -ldflags="-s -w" -o bin/pboard ./cmd/pboard
+# Equivalent to: go build -trimpath -ldflags="-s -w" -o bin/pboard ./cmd/pboard
 
-# 构建 Web UI 静态资源（产出 web/dist）
+# Build Web UI static bundle (-> web/dist)
 make build-web
-# 等价于：cd web && pnpm install && pnpm build && cd ..
+# Equivalent to: cd web && pnpm install && pnpm build && cd ..
 ```
 
-**Windows（PowerShell，无需安装 `make`）**：
+**Windows (PowerShell — no `make` required)**:
 ```powershell
-# 编译后端单二进制（产出 bin\pboard.exe）
+# Build Go backend single binary (-> bin\pboard.exe)
 go build -trimpath -ldflags="-s -w" -o bin\pboard.exe .\cmd\pboard
 
-# 构建 Web UI 静态资源（产出 web\dist）
+# Build Web UI static bundle (-> web\dist)
 cd web
 pnpm install
 pnpm build
 cd ..
 ```
 
-> 也可在 macOS / Linux 上直接交叉编译 Windows 版本：`make build-windows`（产出 `bin/pboard.exe`）。
+> Cross-compile Windows binary from macOS/Linux anytime: `make build-windows` (`bin/pboard.exe`).
 
 ---
 
-### 步骤 2：一键运行示范项目
+### Step 2: Run the Built-In Demo Project
 
-仓库自带完整的示范项目 [`examples/demo-project`](./examples/demo-project)（包含分支/汇合时间线、5 种状态含超过 3 天自动搁置示例、协作消息以及 `codex` / `pi` / `merger` Agent 模板）：
+The repo includes a full sample project in [`examples/demo-project`](./examples/demo-project):
 
-**macOS / Linux / WSL**：
+**macOS / Linux / WSL**:
 ```bash
 ./bin/pboard serve \
   --index ./examples/demo-project/project-board.index.md \
@@ -226,7 +238,7 @@ cd ..
   --addr :8080
 ```
 
-**Windows（PowerShell）**：
+**Windows (PowerShell)**:
 ```powershell
 .\bin\pboard.exe serve `
   --index .\examples\demo-project\project-board.index.md `
@@ -234,55 +246,51 @@ cd ..
   --addr :8080
 ```
 
-打开浏览器访问：**http://127.0.0.1:8080**（可在顶部随时切换 **4 套主题** 与 **`EN / 中` 双语界面**）。
+Open **http://127.0.0.1:8080/?lang=en** (switch themes or toggle **`EN / 中`** anytime in the top bar).
 
 ---
 
-### 步骤 3：在你自己的项目中初始化
+### Step 3: Initialize Your Own Project
 
-**macOS / Linux / WSL**：
+**macOS / Linux / WSL**:
 ```bash
-# 1. 在目标项目根目录生成 project-board.index.md 与 .pboard/ 目录
-./bin/pboard init --dir /path/to/your-project --title "我的项目"
+./bin/pboard init --dir /path/to/your-project --title "My Project"
 
-# 2. 启动看板与 MCP HTTP 服务
 ./bin/pboard serve \
   --index /path/to/your-project/project-board.index.md \
   --ui-dir /path/to/Project-Board/web/dist \
   --addr :8080
 ```
 
-**Windows（PowerShell）**：
+**Windows (PowerShell)**:
 ```powershell
-# 1. 初始化你的项目
 .\bin\pboard.exe init --dir D:\Projects\my-app --title "My App"
 
-# 2. 启动看板与 MCP HTTP 服务
 .\bin\pboard.exe serve `
   --index D:\Projects\my-app\project-board.index.md `
   --ui-dir .\web\dist `
   --addr :8080
 ```
 
-> 默认情况下，`project-board.index.md` 所在的目录即为项目范围（`scope: "."`），也可在 frontmatter 中自定义 `scope` 指向任意代码根目录。
+> By default, the directory containing `project-board.index.md` defines the project scope (`scope: "."`), or point `scope` in frontmatter to any root folder.
 
-### 常见问题排查（FAQ）
+### Troubleshooting (FAQ)
 
-| 问题 | 解决方法 |
+| Issue | Solution |
 |---|---|
-| 执行 `go version` 提示 `command not found` / 不是内部或外部命令 | 安装完 Go 后**关闭并重新打开终端**；Linux/WSL 检查 `/usr/local/go/bin` 是否已加入 `~/.bashrc` 或 `~/.zshrc`。 |
-| `go build` 卡住或报 `proxy.golang.org` 连接超时 | 执行 `go env -w GOPROXY=https://goproxy.cn,direct` 后重试。 |
-| Windows 下运行 `make build` 报错 | Windows 默认没有 `make`，请直接使用上方「Windows（PowerShell）」中的 `go build` 与 `pnpm build` 命令。 |
-| 端口 `:8080` 已被占用 | 将 `--addr :8080` 改为其他端口（例如 `--addr :9090`），然后访问 `http://127.0.0.1:9090`。 |
-| 升级代码后界面没有变化 | 重新运行一次 `cd web && pnpm build` 刷新 `web/dist`，浏览器强刷即可。 |
+| `go: command not found` after installation | Close and reopen your terminal; on Linux/WSL ensure `/usr/local/go/bin` is in `PATH`. |
+| `go build` hangs fetching modules | Set a proxy mirror if behind restricted networks: `go env -w GOPROXY=https://goproxy.cn,direct`. |
+| `make` is not recognized on Windows | Use the native Windows PowerShell `go build` & `pnpm build` commands in Step 1 above. |
+| Port `:8080` already in use | Pass another port, e.g. `--addr :9090`, and open `http://127.0.0.1:9090`. |
+| UI changes don't appear after `git pull` | Re-run `cd web && pnpm build` to rebuild `web/dist` and hard-refresh the browser. |
 
 ---
 
-## 让你的终端 Agent 接入 Project-Board
+## Connect Your Terminal Agents
 
-### 方式 A：官方 MCP Server（推荐）
+### Option A: Official MCP Server (Recommended)
 
-**1. Stdio 模式**（配置到任意支持 MCP 的客户端，如 Codex / Claude Code / Cursor / Antigravity）：
+**1. Stdio Mode** (for Codex, Antigravity, Cursor, or any MCP-compatible client):
 ```json
 {
   "mcpServers": {
@@ -294,80 +302,80 @@ cd ..
 }
 ```
 
-**2. Streamable HTTP 模式**（运行 `pboard serve` 时自动暴露）：
+**2. Streamable HTTP Mode** (automatically exposed by `pboard serve`):
 ```text
 http://127.0.0.1:8080/mcp
 ```
 
-暴露的 15 个核心 MCP 工具包括：`get_board`、`get_timeline`、`get_tree`、`list_pending_tasks`、`create_goal`、`create_task`（支持 `auto_claim: true`）、`claim_task`、`assign_task`、`update_task`、`complete_task`、`release_task`、`post_comm`、`list_comms`、`mark_comm_read`、`validate_board`，以及协议资源 `pboard://protocol/prompt`。
+Exposes 15 MCP tools (`get_board`, `get_timeline`, `get_tree`, `list_pending_tasks`, `create_goal`, `create_task` with `auto_claim: true`, `claim_task`, `assign_task`, `update_task`, `complete_task`, `release_task`, `post_comm`, `list_comms`, `mark_comm_read`, `validate_board`) plus the protocol resource `pboard://protocol/prompt`.
 
-### 方式 B：CLI + Prompt 注入
+### Option B: CLI & Prompt Injection
 
 ```bash
-# 导出完整文件格式与协作 Prompt（可喂给任意终端 Agent）
+# Print full protocol specification prompt for any terminal agent
 ./bin/pboard prompt --index /path/to/project-board.index.md
 
-# 导出精简片段直接粘贴进项目的 AGENTS.md / CLAUDE.md
+# Print concise snippet for AGENTS.md
 ./bin/pboard prompt --snippet --index /path/to/project-board.index.md
 
-# 常用 CLI 命令
-./bin/pboard board                                     # 终端查看看板总览
+# Everyday CLI commands
+./bin/pboard board
 ./bin/pboard task create --goal G-001 --title "..." --agent codex-backend --auto-claim
-./bin/pboard task claim T-004 --agent pi-frontend      # 原子认领任务
-./bin/pboard task complete T-004 --agent pi-frontend --commits abc1234 --summary "已完成"
-./bin/pboard comm post --from codex-backend --to pi-frontend --kind handoff --body "API 已就绪"
-./bin/pboard validate                                  # 严格校验所有文件格式与 DAG 无环
-./bin/pboard watch --agent codex-backend --auto-claim  # 轻量 SSE 自动认领守护进程
+./bin/pboard task claim T-004 --agent pi-frontend
+./bin/pboard task complete T-004 --agent pi-frontend --commits abc1234 --summary "Done"
+./bin/pboard comm post --from codex-backend --to pi-frontend --kind handoff --body "API ready"
+./bin/pboard validate
+./bin/pboard watch --agent codex-backend --auto-claim
 ```
 
 ---
 
-## 文件协议规范
+## File Protocol Layout
 
-项目看板完全由以下纯文本 Markdown 文件驱动（详细规范见 [`prompts/AGENT_PROTOCOL.md`](./prompts/AGENT_PROTOCOL.md)）：
+Full specification: [`prompts/AGENT_PROTOCOL.md`](./prompts/AGENT_PROTOCOL.md)
 
 ```text
 <project-root>/
-├── project-board.index.md          # 项目入口：总目标、scope 范围、stalled 阈值、注册 Agent
+├── project-board.index.md          # Project North Star, scope, stalled_after_hours, agent registry
 └── .pboard/
-    ├── goals/G-001.md              # 分目标（parent_goal 树层级 + inherits_from 时间线继承）
-    ├── tasks/T-001.md              # 任务卡（5 状态 Tag、assignee/assigned_by/claimed_by、code_files、git_commits、进度日志）
-    └── comms/M-*.md                # Agent 协作消息介质（交接、认领通知、阻塞、评审、合并报告）
+    ├── goals/G-001.md              # Sub-goals (parent_goal tree + inherits_from timeline DAG)
+    ├── tasks/T-001.md              # Tasks (5 status tags, assignee/assigned_by/claimed_by, code_files, git_commits, log)
+    └── comms/M-*.md                # File-backed inter-agent messages (handoff, claim, blocker, review, merge)
 ```
 
 ---
 
-## HTTP REST & SSE API 概览
+## HTTP REST & SSE API Overview
 
-| 路径 | 方法 | 说明 |
+| Endpoint | Method | Description |
 |---|---|---|
-| `/api/v1/snapshot` | `GET` | 内存快照（总目标、分目标、任务、消息、汇总与校验结果） |
-| `/api/v1/board` | `GET` | 看板 5 列分组数据（支持 `goal_id` / `agent_id` / `q` 过滤） |
-| `/api/v1/swimlanes` | `GET` | 泳道视图（`?group_by=goal\|agent\|priority`） |
-| `/api/v1/graph/timeline` | `GET` | 分支与汇合时间线 DAG 数据 |
-| `/api/v1/graph/tree` | `GET` | 项目总目标 → 分目标 → 任务树图数据 |
-| `/api/v1/goals`, `/api/v1/tasks` | `GET`/`POST`/`PATCH`/`DELETE` | 分目标与任务 CRUD |
-| `/api/v1/tasks/{id}/assign` | `POST` | 分配任务 → 写 `comms/` + SSE 广播 + 触发自动认领 |
-| `/api/v1/tasks/{id}/claim` | `POST` | 原子认领任务（并发安全） |
-| `/api/v1/tasks/{id}/complete` | `POST` | 完成任务并关联 `git_commits` & `code_files` |
-| `/api/v1/comms` | `GET`/`POST` | 读写 `.pboard/comms/` 协作消息文件 |
-| `/api/v1/agents/control` | `GET` | Agent 控制面板全量状态（引擎探针、WSL 发行版、运行态、Worktrees） |
-| `/api/v1/agents/models` | `GET` | 实时扫描 `codex` / `pi`（Native 或 WSL）已支持的模型列表 |
-| `/api/v1/agents/{id}/run` / `stop` / `preview` | `POST` | 启动 / 强停 / 预览 `codex` 或 `pi` 执行 |
-| `/api/v1/worktrees/{agentId}/merge` / `clean` | `POST` | 唤起 Merge Agent 合并、快速 Git 合并或清理 Worktree |
-| `/api/v1/events` | `GET` | 实时 SSE 事件流（文件变更、认领事件、Agent 实时 JSONL 日志） |
-| `/api/v1/validate`, `/api/v1/prompt` | `GET` | Schema/DAG 校验与 Agent 规范 Prompt |
-| `/mcp` | `GET`/`POST` | 官方 Streamable HTTP MCP 端点 |
+| `/api/v1/snapshot` | `GET` | Full in-memory snapshot (project, goals, tasks, comms, summary, validation) |
+| `/api/v1/board` | `GET` | 5-column Kanban payload (`goal_id` / `agent_id` / `q` filters) |
+| `/api/v1/swimlanes` | `GET` | Swimlanes view (`?group_by=goal\|agent\|priority`) |
+| `/api/v1/graph/timeline` | `GET` | Branching & merging Timeline DAG |
+| `/api/v1/graph/tree` | `GET` | Hierarchical `Project → Sub-Goals → Tasks` tree |
+| `/api/v1/goals`, `/api/v1/tasks` | `GET`/`POST`/`PATCH`/`DELETE` | Sub-goal and task CRUD |
+| `/api/v1/tasks/{id}/assign` | `POST` | Assign task → writes `comms/` + SSE broadcast + triggers auto-claim |
+| `/api/v1/tasks/{id}/claim` | `POST` | Atomic concurrency-safe task claim |
+| `/api/v1/tasks/{id}/complete` | `POST` | Complete task with linked `git_commits` & `code_files` |
+| `/api/v1/comms` | `GET`/`POST` | Read/write `.pboard/comms/` messages |
+| `/api/v1/agents/control` | `GET` | Agent Deck state (engine probes, WSL distros, active runs, worktrees) |
+| `/api/v1/agents/models` | `GET` | Live model discovery for `codex` / `pi` (Native or WSL) |
+| `/api/v1/agents/{id}/run` / `stop` / `preview` | `POST` | Launch, stop, or dry-run preview `codex` / `pi` execution |
+| `/api/v1/worktrees/{agentId}/merge` / `clean` | `POST` | Trigger Merge Agent, Fast Git Merge, or worktree cleanup |
+| `/api/v1/events` | `GET` | Live SSE stream (disk changes, claims, live agent JSONL output) |
+| `/api/v1/validate`, `/api/v1/prompt` | `GET` | Schema/DAG validator & canonical agent prompt |
+| `/mcp` | `GET`/`POST` | Official Streamable HTTP MCP endpoint |
 
 ---
 
-## 开发与测试
+## Development & Testing
 
 ```bash
-# 运行全部 Go 单元测试（含竞态检测、并发抢领、72h 自动搁置、真实 Git Worktree 合并/冲突、WSL 路径与 MCP 端到端）
+# Run full Go test suite with race detector (concurrent claims, 72h stall, real Git worktrees & conflict preflight, WSL paths, MCP e2e)
 make test
 
-# 前端热更新开发（Vite 自动代理 /api 与 /mcp 到 :8080）
+# Frontend hot-reload dev server (Vite proxies /api and /mcp to :8080)
 cd web && pnpm dev
 ```
 
