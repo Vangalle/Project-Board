@@ -116,7 +116,7 @@ func BuildTimeline(snap model.BoardSnapshot) TimelineGraph {
 		}
 	}
 
-	var branches []TimelineBranch
+	branches := []TimelineBranch{}
 	for _, br := range branchOrder {
 		if branchCounts[br] == 0 && br != "main" {
 			continue
@@ -192,7 +192,7 @@ func BuildTimeline(snap model.BoardSnapshot) TimelineGraph {
 	// 3. Build nodes, eras, and edges
 	maxStep := 0
 	eraSeen := make(map[string]bool)
-	var eras []string
+	eras := []string{}
 	nodes := make([]TimelineNode, 0, len(snap.Goals))
 
 	for _, g := range snap.Goals {
@@ -231,6 +231,10 @@ func BuildTimeline(snap model.BoardSnapshot) TimelineGraph {
 			}
 		}
 
+		nodeTasks := tasksByGoal[g.ID]
+		if nodeTasks == nil {
+			nodeTasks = []TimelineTaskSummary{}
+		}
 		nodes = append(nodes, TimelineNode{
 			ID:           g.ID,
 			Title:        g.Title,
@@ -243,7 +247,7 @@ func BuildTimeline(snap model.BoardSnapshot) TimelineGraph {
 			OwnerAgent:   g.OwnerAgent,
 			InheritsFrom: g.InheritsFrom,
 			Progress:     g.Progress,
-			Tasks:        tasksByGoal[g.ID],
+			Tasks:        nodeTasks,
 		})
 	}
 
@@ -257,7 +261,7 @@ func BuildTimeline(snap model.BoardSnapshot) TimelineGraph {
 		return nodes[i].ID < nodes[j].ID
 	})
 
-	var edges []TimelineEdge
+	edges := []TimelineEdge{}
 	for _, g := range snap.Goals {
 		toBr := g.TimelineBranch
 		if toBr == "" {

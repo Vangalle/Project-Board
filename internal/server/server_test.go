@@ -266,3 +266,43 @@ func TestMCPServerEndToEnd(t *testing.T) {
 		t.Fatalf("get_timeline tool failed: err=%v res=%+v", err, tlRes)
 	}
 }
+
+func TestEmptyProjectReturnsEmptyArraysNeverNull(t *testing.T) {
+	dir := t.TempDir()
+	_, err := store.InitProject(store.InitOptions{
+		Dir:        dir,
+		Title:      "Brand New Empty Project",
+		WithSample: false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := server.New(st, server.Config{})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	checks := map[string][]string{
+		"/api/v1/snapshot":                {"\"goals\":[]", "\"tasks\":[]", "\"comms\":[]"},
+		"/api/v1/swimlanes?group_by=goal": {"\"lanes\":[]"},
+		"/api/v1/graph/timeline":          {"\"nodes\":[]", "\"edges\":[]", "\"eras\":[]"},
+	}
+	for ep, mustContain := range checks {
+		resp, err := http.Get(ts.URL + ep)
+		if err != nil {
+			t.Fatalf("GET %s failed: %v", ep, err)
+		}
+		var buf bytes.Buffer
+		_, _ = buf.ReadFrom(resp.Body)
+		resp.Body.Close()
+		body := buf.String()
+		for _, sub := range mustContain {
+			if !strings.Contains(body, sub) {
+				t.Fatalf("GET %s expected %s, got: %s", ep, sub, body)
+			}
+		}
+	}
+}

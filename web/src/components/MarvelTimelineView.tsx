@@ -543,6 +543,36 @@ export const MarvelTimelineView: React.FC<Props> = ({
           </svg>
 
           {/* Floating Crisp Goal Cards anchored cleanly above/below each Nexus Orb */}
+          {timeline.nodes.length === 0 && (
+            <div
+              data-interactive="true"
+              className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 border p-6 text-center space-y-3"
+              style={{
+                backgroundColor: cfg.panelBg,
+                borderColor: cfg.borderStrong,
+                color: cfg.textSecondary,
+              }}
+            >
+              <div className="text-xs font-bold" style={{ color: cfg.textPrimary }}>
+                当前尚无分目标节点
+              </div>
+              <div className="text-[11px] font-sans-geek">
+                创建分目标并设置前置继承关系，即可自动绘制分支与汇合时间线
+              </div>
+              <button
+                onClick={onCreateGoal}
+                className="inline-flex items-center gap-1 px-3 py-1.5 border text-xs font-bold cursor-pointer"
+                style={{
+                  backgroundColor: cfg.accent,
+                  color: cfg.accentContrast,
+                  borderColor: cfg.accent,
+                }}
+              >
+                <Plus className="w-3.5 h-3.5" /> 创建第一个分目标
+              </button>
+            </div>
+          )}
+
           {timeline.nodes.map((node) => {
             const p = layout.pos.get(node.id);
             if (!p) return null;

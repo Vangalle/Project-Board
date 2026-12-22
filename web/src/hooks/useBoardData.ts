@@ -74,10 +74,24 @@ export function useBoardData(): BoardState {
         api.getTimeline(),
         api.getDispatches(),
       ]);
-      setSnapshot(snap);
-      setSwimlanes(swim);
+      // Defensive normalization so empty projects (0 goals/tasks/comms) never throw
+      setSnapshot({
+        ...snap,
+        project: { ...snap.project, agents: snap.project?.agents || [] },
+        goals: snap.goals || [],
+        tasks: snap.tasks || [],
+        comms: snap.comms || [],
+        validation_issues: snap.validation_issues || [],
+      });
+      setSwimlanes({ ...swim, lanes: swim.lanes || [] });
       setTree(tr);
-      setTimeline(tl);
+      setTimeline({
+        ...tl,
+        branches: tl.branches || [],
+        eras: tl.eras || [],
+        nodes: tl.nodes || [],
+        edges: tl.edges || [],
+      });
       setDispatches(disp.dispatches || []);
       setError(null);
     } catch (err) {
@@ -91,7 +105,7 @@ export function useBoardData(): BoardState {
   useEffect(() => {
     api
       .getSwimlanes(groupBy)
-      .then(setSwimlanes)
+      .then((sw) => setSwimlanes({ ...sw, lanes: sw.lanes || [] }))
       .catch(() => {});
   }, [groupBy]);
 

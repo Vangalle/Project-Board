@@ -114,6 +114,16 @@ export const SwimlaneView: React.FC<Props> = ({
           })}
         </div>
 
+        {data.lanes.length === 0 && (
+          <div
+            className="p-10 border border-dashed text-center font-mono-geek text-xs"
+            style={{ borderColor: cfg.borderStrong, color: cfg.textMuted, backgroundColor: cfg.panelBg }}
+          >
+            当前暂无泳道数据 · 可先按 <strong style={{ color: cfg.accentText }}>G</strong> 创建第一个分目标，或按{' '}
+            <strong style={{ color: cfg.accentText }}>N</strong> 创建第一个任务
+          </div>
+        )}
+
         {data.lanes.map((lane) => {
           const pct = lane.progress ? Math.round(lane.progress.percent) : 0;
           const autoClaim = Boolean(lane.meta?.auto_claim);

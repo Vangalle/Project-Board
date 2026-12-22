@@ -222,6 +222,9 @@ func (s *Store) reload(emitEvent bool) (*model.BoardSnapshot, error) {
 	if proj.StalledAfterHours <= 0 {
 		proj.StalledAfterHours = model.DefaultStalledAfterHours
 	}
+	if proj.Agents == nil {
+		proj.Agents = []model.AgentConfig{}
+	}
 
 	// Resolve project folder scope (Requirement 7: default is index file's directory)
 	if proj.Scope == "" || proj.Scope == "." {
@@ -427,7 +430,7 @@ func (s *Store) RefreshStalledStatuses() bool {
 }
 
 func loadGoals(dir string) ([]model.Goal, []model.ValidationIssue) {
-	var goals []model.Goal
+	goals := []model.Goal{}
 	var issues []model.ValidationIssue
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -480,7 +483,7 @@ func loadGoals(dir string) ([]model.Goal, []model.ValidationIssue) {
 }
 
 func loadTasks(dir string) ([]model.Task, []model.ValidationIssue) {
-	var tasks []model.Task
+	tasks := []model.Task{}
 	var issues []model.ValidationIssue
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -530,7 +533,7 @@ func loadTasks(dir string) ([]model.Task, []model.ValidationIssue) {
 }
 
 func loadComms(dir string) ([]model.CommMessage, []model.ValidationIssue) {
-	var comms []model.CommMessage
+	comms := []model.CommMessage{}
 	var issues []model.ValidationIssue
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -689,7 +692,7 @@ func (s *Store) SwimlaneView(groupBy string) model.SwimlaneView {
 		return m
 	}
 
-	var lanes []model.Swimlane
+	lanes := []model.Swimlane{}
 
 	switch groupBy {
 	case "agent":
@@ -2080,7 +2083,7 @@ func (s *Store) MarkCommRead(id, agentID string) (model.CommMessage, error) {
 // PendingForAgent returns all tasks currently assigned to agentID waiting to be claimed (status == assigned).
 func (s *Store) PendingForAgent(agentID string) []model.Task {
 	snap := s.Snapshot()
-	var out []model.Task
+	out := []model.Task{}
 	for _, t := range snap.Tasks {
 		if t.Assignee == agentID && t.EffectiveStatus == model.StatusAssigned {
 			out = append(out, t)
