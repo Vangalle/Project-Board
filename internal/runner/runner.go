@@ -73,6 +73,13 @@ func (m *Manager) onStoreEvent(ev store.ChangeEvent) {
 	}
 
 	go func() {
+		// Respect per-agent concurrency lock: never steal a second task while already running.
+		m.mu.RLock()
+		_, busy := m.active[cfg.ID]
+		m.mu.RUnlock()
+		if busy {
+			return
+		}
 		// Atomically claim the task before launching codex/pi
 		if _, err := m.store.ClaimTask(task.ID, cfg.ID, 0); err != nil {
 			return

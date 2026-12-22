@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   GitBranch,
@@ -21,13 +21,12 @@ interface Props {
   onCreateGoal: () => void;
 }
 
-const STEP_GAP = 370;
-const PAD_LEFT = 220;
-const MAIN_Y = 265; // Sacred Timeline spine Y — room above for main cards!
-const BRANCH_GAP = 175; // Open silky sweep corridor between main spine and branch tracks
-const CARD_W = 258;
-const CARD_H = 166;
-const STEM_LEN = 38;
+const STEP_GAP = 340;
+const PAD_LEFT = 210;
+const LANE_BAND = 212; // Uniform collision-free vertical spacing between parallel branches
+const CARD_W = 248;
+const CARD_H = 148;
+const STEM_LEN = 26;
 
 const ROLE_KEYS: Record<TimelineNode['topology_role'], I18nKey> = {
   origin: 'role_origin',
@@ -64,43 +63,80 @@ export const MarvelTimelineView: React.FC<Props> = ({
     return m;
   }, [timeline.branches, cfg.timelineColors]);
 
-  // Compute exact Nexus orb coordinates directly ON the flowing timeline strands
+  // Symmetric multiverse track layout: main (lane 0) runs through the center spine;
+  // odd branches (1, 3, 5...) sweep cleanly UPWARD above main, even branches (2, 4, 6...) sweep DOWNWARD below main!
   const layout = useMemo(() => {
     const pos = new Map<string, { x: number; y: number; cardAbove: boolean }>();
     const slotUsed = new Map<string, number>();
+
+    const maxLane = Math.max(...timeline.branches.map((b) => b.lane_index), 0);
+    const upperTiers = Math.ceil(maxLane / 2); // lanes 1, 3, 5...
+    const lowerTiers = Math.floor(maxLane / 2); // lanes 2, 4, 6...
+    const topPad = 48 + CARD_H + STEM_LEN + 18;
+    const mainY = topPad + upperTiers * LANE_BAND;
+
+    const getLaneY = (laneIdx: number): number => {
+      if (laneIdx === 0) return mainY;
+      if (laneIdx % 2 === 1) {
+        const tier = (laneIdx + 1) / 2;
+        return mainY - tier * LANE_BAND;
+      }
+      const tier = laneIdx / 2;
+      return mainY + tier * LANE_BAND;
+    };
+
+    // Track which steps already have an upper-tier-1 (lane 1) node so main cards never collide
+    const lane1Steps = new Set<number>();
+    for (const n of timeline.nodes) {
+      if (n.lane_index === 1) lane1Steps.add(n.step);
+    }
 
     for (const node of timeline.nodes) {
       const key = `${node.step}:${node.lane_index}`;
       const dup = slotUsed.get(key) || 0;
       slotUsed.set(key, dup + 1);
 
-      const x = PAD_LEFT + node.step * STEP_GAP + dup * 90;
-      const y =
+      const x = PAD_LEFT + node.step * STEP_GAP + dup * 86;
+      const y = getLaneY(node.lane_index);
+      const cardAbove =
         node.lane_index === 0
-          ? MAIN_Y
-          : MAIN_Y + node.lane_index * BRANCH_GAP + (node.lane_index > 1 ? (node.lane_index - 1) * 190 : 0);
+          ? !lane1Steps.has(node.step)
+          : node.lane_index % 2 === 1;
 
-      pos.set(node.id, {
-        x,
-        y,
-        cardAbove: node.lane_index === 0,
-      });
+      pos.set(node.id, { x, y, cardAbove });
     }
 
     const totalSteps = Math.max(timeline.max_step + 1, 3);
-    const maxLane = Math.max(...timeline.branches.map((b) => b.lane_index), 0);
-    const deepestStrandY =
-      maxLane === 0
-        ? MAIN_Y
-        : MAIN_Y + maxLane * BRANCH_GAP + (maxLane > 1 ? (maxLane - 1) * 190 : 0);
+    const deepestY = mainY + lowerTiers * LANE_BAND;
+    const bottomExtra = lowerTiers > 0 || lane1Steps.size > 0 ? STEM_LEN + CARD_H + 54 : 110;
 
     return {
       pos,
+      mainY,
+      getLaneY,
       totalSteps,
-      width: PAD_LEFT + totalSteps * STEP_GAP + 140,
-      height: deepestStrandY + STEM_LEN + CARD_H + 70,
+      width: PAD_LEFT + (totalSteps - 1) * STEP_GAP + CARD_W / 2 + 120,
+      height: deepestY + bottomExtra,
     };
   }, [timeline]);
+
+  const fitToCanvas = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el || layout.width <= 0 || layout.height <= 0) {
+      setZoom(1);
+      return;
+    }
+    const cw = Math.max(320, el.clientWidth - 20);
+    const ch = Math.max(320, el.clientHeight - 20);
+    const scale = Math.min(1, cw / layout.width, ch / layout.height);
+    setZoom(Math.max(0.55, Number(scale.toFixed(2))));
+  }, [layout.width, layout.height]);
+
+  useEffect(() => {
+    // Auto-fit when a multi-branch timeline exceeds the viewport so all parallel tracks shine immediately
+    const id = window.requestAnimationFrame(() => fitToCanvas());
+    return () => window.cancelAnimationFrame(id);
+  }, [fitToCanvas, timeline.nodes.length, timeline.branches.length]);
 
   // Compute full upstream + downstream connected lineage when hovering a goal
   const lineageSet = useMemo(() => {
@@ -201,7 +237,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
             style={{ borderColor: cfg.border, backgroundColor: cfg.rootBg }}
           >
             <button
-              onClick={() => setZoom((z) => Math.max(0.65, Number((z - 0.1).toFixed(2))))}
+              onClick={() => setZoom((z) => Math.max(0.55, Number((z - 0.1).toFixed(2))))}
               className="p-1.5 hover:bg-white/10 cursor-pointer"
               title={t('zoomOut')}
             >
@@ -223,7 +259,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
             <button
-              onClick={() => setZoom(1)}
+              onClick={fitToCanvas}
               className="p-1.5 border-l hover:bg-white/10 cursor-pointer"
               style={{ borderColor: cfg.border }}
               title={t('fitCanvas')}
@@ -299,16 +335,13 @@ export const MarvelTimelineView: React.FC<Props> = ({
 
           {/* Left Strand Labels anchored on each flowing track */}
           {timeline.branches.map((br) => {
-            const trackY =
-              br.lane_index === 0
-                ? MAIN_Y
-                : MAIN_Y + br.lane_index * BRANCH_GAP + (br.lane_index > 1 ? (br.lane_index - 1) * 190 : 0);
+            const trackY = layout.getLaneY(br.lane_index);
             const col = branchColorMap.get(br.name) || cfg.accent;
             return (
               <div
                 key={br.name}
-                className="absolute left-5 pointer-events-none flex items-center gap-2.5"
-                style={{ top: trackY - 16, width: PAD_LEFT - 56 }}
+                className="absolute left-4 pointer-events-none flex items-center gap-2.5"
+                style={{ top: trackY - 16, width: PAD_LEFT - 44 }}
               >
                 <span
                   className="w-2.5 h-2.5 rounded-full shrink-0"
@@ -348,35 +381,54 @@ export const MarvelTimelineView: React.FC<Props> = ({
               </linearGradient>
             </defs>
 
-            {/* Continuous Silky Sacred Timeline Ambient Spine + Braided Whisper Filaments */}
-            <g opacity={hoveredId ? 0.35 : 1} className="transition-opacity duration-300">
+            {/* Continuous Silky Sacred Timeline Ambient Spine + Parallel Track Guides */}
+            <g opacity={hoveredId ? 0.3 : 1} className="transition-opacity duration-300">
+              {timeline.branches
+                .filter((b) => !b.is_main)
+                .map((b) => {
+                  const ty = layout.getLaneY(b.lane_index);
+                  const col = branchColorMap.get(b.name) || cfg.accent;
+                  return (
+                    <line
+                      key={`guide-${b.name}`}
+                      x1={PAD_LEFT - 45}
+                      y1={ty}
+                      x2={layout.width - 40}
+                      y2={ty}
+                      stroke={col}
+                      strokeOpacity={0.14}
+                      strokeWidth={1}
+                      strokeDasharray="4 8"
+                    />
+                  );
+                })}
               <line
                 x1={PAD_LEFT - 70}
-                y1={MAIN_Y}
+                y1={layout.mainY}
                 x2={layout.width - 50}
-                y2={MAIN_Y}
+                y2={layout.mainY}
                 stroke="url(#spineFade)"
                 strokeWidth={10}
                 filter="url(#sacredGlow)"
               />
               <line
                 x1={PAD_LEFT - 70}
-                y1={MAIN_Y}
+                y1={layout.mainY}
                 x2={layout.width - 50}
-                y2={MAIN_Y}
+                y2={layout.mainY}
                 stroke="url(#spineFade)"
                 strokeWidth={2}
               />
               {/* Delicate organic wave filament woven gently along the Sacred Timeline */}
               <path
-                d={buildWavePath(PAD_LEFT - 50, layout.width - 60, MAIN_Y, 6.5, 220)}
+                d={buildWavePath(PAD_LEFT - 50, layout.width - 60, layout.mainY, 6.5, 220)}
                 fill="none"
                 stroke={mainColor}
                 strokeOpacity={0.18}
                 strokeWidth={1}
               />
               <path
-                d={buildWavePath(PAD_LEFT - 50, layout.width - 60, MAIN_Y, -5.5, 260)}
+                d={buildWavePath(PAD_LEFT - 50, layout.width - 60, layout.mainY, -5.5, 260)}
                 fill="none"
                 stroke={cfg.accent}
                 strokeOpacity={0.16}

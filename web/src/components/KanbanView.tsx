@@ -151,14 +151,20 @@ export const KanbanView: React.FC<Props> = ({
                 key={status}
                 onDragOver={(e) => {
                   e.preventDefault();
-                  setDragOverCol(status);
+                  if (dragOverCol !== status) setDragOverCol(status);
                 }}
-                onDragLeave={() => setDragOverCol(null)}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setDragOverCol(null);
+                  }
+                }}
                 onDrop={(e) => handleDrop(e, status)}
+                data-status-col={status}
                 className="flex flex-col border transition-colors min-h-0"
                 style={{
                   backgroundColor: isOver ? cfg.accentSoft : cfg.panelBg,
                   borderColor: isOver ? cfg.accent : cfg.border,
+                  boxShadow: isOver ? `inset 0 0 0 1px ${cfg.accent}` : undefined,
                 }}
               >
                 <div

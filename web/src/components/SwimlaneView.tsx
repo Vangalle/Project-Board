@@ -203,9 +203,13 @@ export const SwimlaneView: React.FC<Props> = ({
                       key={cellKey}
                       onDragOver={(e) => {
                         e.preventDefault();
-                        setOverKey(cellKey);
+                        if (overKey !== cellKey) setOverKey(cellKey);
                       }}
-                      onDragLeave={() => setOverKey(null)}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                          setOverKey(null);
+                        }
+                      }}
                       onDrop={(e) => {
                         e.preventDefault();
                         setOverKey(null);

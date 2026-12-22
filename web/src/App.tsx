@@ -133,10 +133,28 @@ export default function App() {
     try {
       if (newStatus === 'assigned' && !task.assignee) {
         const firstAgent = snap?.project.agents[0]?.id;
-        if (firstAgent) await api.assignTask(taskId, firstAgent, 'user');
-        else return;
+        if (firstAgent && task.effective_status !== 'completed') {
+          await api.assignTask(taskId, firstAgent, 'user');
+        } else if (firstAgent) {
+          await api.updateTask(taskId, {
+            assignee: firstAgent,
+            status: 'assigned',
+            progress_note: lang === 'en' ? `Reopened and assigned to @${firstAgent}` : `重新打开并分配给 @${firstAgent}`,
+            actor: 'user',
+          });
+        } else {
+          return;
+        }
       } else if (newStatus === 'unassigned') {
-        await api.assignTask(taskId, '', 'user');
+        if (task.effective_status === 'completed') {
+          await api.updateTask(taskId, {
+            status: 'unassigned',
+            progress_note: lang === 'en' ? 'Reopened to Unassigned' : '重新打开并退回未分配',
+            actor: 'user',
+          });
+        } else {
+          await api.assignTask(taskId, '', 'user');
+        }
       } else {
         await api.updateTask(taskId, {
           status: newStatus,
