@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Zap } from 'lucide-react';
+import { useI18n } from '../i18n';
 import type {
   AgentConfig,
   G4Palette,
@@ -37,6 +38,7 @@ export const SwimlaneView: React.FC<Props> = ({
   onQuickAssign,
   onDropCell,
 }) => {
+  const { t, statusLabel } = useI18n();
   const [overKey, setOverKey] = useState<string | null>(null);
   const cfg = G4_PALETTES[palette];
 
@@ -52,12 +54,12 @@ export const SwimlaneView: React.FC<Props> = ({
         style={{ backgroundColor: cfg.panelBg, borderColor: cfg.border }}
       >
         <div className="flex items-center gap-2 flex-wrap">
-          <span style={{ color: cfg.textMuted }}>SWIMLANE::</span>
+          <span style={{ color: cfg.textMuted }}>{t('swimlaneBy')}</span>
           {(
             [
-              { id: 'goal', label: '按分目标 GOAL' },
-              { id: 'agent', label: '按 AGENT (拖入自动认领)' },
-              { id: 'priority', label: '按优先级 P0-P3' },
+              { id: 'goal', label: t('groupGoal') },
+              { id: 'agent', label: t('groupAgent') },
+              { id: 'priority', label: t('groupPriority') },
             ] as const
           ).map((opt) => {
             const active = groupBy === opt.id;
@@ -88,7 +90,7 @@ export const SwimlaneView: React.FC<Props> = ({
               backgroundColor: cfg.accentSoft,
             }}
           >
-            <Zap className="w-3 h-3" /> 拖拽任务至某 Agent 泳道即触发自动认领
+            <Zap className="w-3 h-3" /> {t('swimlaneAgentHint')}
           </span>
         )}
       </div>
@@ -107,7 +109,7 @@ export const SwimlaneView: React.FC<Props> = ({
             return (
               <div key={st} className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full" style={{ backgroundColor: vis.dot }} />
-                <span>{STATUS_LABELS[st].zh}</span>
+                <span>{statusLabel(st)}</span>
                 <span className="opacity-45 text-[10px]">{STATUS_LABELS[st].code}</span>
               </div>
             );
@@ -119,8 +121,7 @@ export const SwimlaneView: React.FC<Props> = ({
             className="p-10 border border-dashed text-center font-mono-geek text-xs"
             style={{ borderColor: cfg.borderStrong, color: cfg.textMuted, backgroundColor: cfg.panelBg }}
           >
-            当前暂无泳道数据 · 可先按 <strong style={{ color: cfg.accentText }}>G</strong> 创建第一个分目标，或按{' '}
-            <strong style={{ color: cfg.accentText }}>N</strong> 创建第一个任务
+            {t('swimlaneEmpty')}
           </div>
         )}
 

@@ -18,6 +18,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from '../api';
+import { useI18n } from '../i18n';
 import type {
   AgentConfig,
   AgentControlState,
@@ -43,6 +44,7 @@ export const AgentControlPanel: React.FC<Props> = ({
   onBoardRefresh,
   onToast,
 }) => {
+  const { lang, t } = useI18n();
   const cfg = G4_PALETTES[palette];
   const optCls = optionClass(palette);
 
@@ -82,11 +84,11 @@ export const AgentControlPanel: React.FC<Props> = ({
         setSelectedRunId(data.runs[0].id);
       }
     } catch (e) {
-      onToast('error', e instanceof Error ? e.message : '加载 Agent 控制状态失败');
+      onToast('error', e instanceof Error ? e.message : lang === 'en' ? 'Failed to load agent control state' : '加载 Agent 控制状态失败');
     } finally {
       setLoading(false);
     }
-  }, [mergerChoice, onToast]);
+  }, [mergerChoice, onToast, lang]);
 
   const fetchRunDetail = useCallback(async (runId: string) => {
     try {
@@ -170,7 +172,7 @@ export const AgentControlPanel: React.FC<Props> = ({
     const taskId = taskChoice[agent.id] || '';
     const prompt = customPrompt[agent.id] || '';
     if (!taskId && !prompt.trim()) {
-      onToast('error', '请先选择一个任务，或输入自定义指令');
+      onToast('error', lang === 'en' ? 'Select a task or enter a custom prompt first' : '请先选择一个任务，或输入自定义指令');
       return;
     }
     setBusyKey(`run:${agent.id}`);
@@ -181,10 +183,10 @@ export const AgentControlPanel: React.FC<Props> = ({
         claim: Boolean(taskId),
       });
       setSelectedRunId(run.id);
-      onToast('agent.run.started', `已启动 ${agent.id} (${agent.engine}) · ${run.id}`);
+      onToast('agent.run.started', lang === 'en' ? `Started ${agent.id} (${agent.engine}) · ${run.id}` : `已启动 ${agent.id} (${agent.engine}) · ${run.id}`);
       await fetchControlState();
     } catch (e) {
-      onToast('error', e instanceof Error ? e.message : '启动失败');
+      onToast('error', e instanceof Error ? e.message : lang === 'en' ? 'Start failed' : '启动失败');
     } finally {
       setBusyKey(null);
     }
@@ -194,11 +196,11 @@ export const AgentControlPanel: React.FC<Props> = ({
     setBusyKey(`stop:${agentId}`);
     try {
       await api.stopAgent(agentId, releaseTask);
-      onToast('info', `已发送停止信号给 ${agentId}`);
+      onToast('info', lang === 'en' ? `Stop signal sent to ${agentId}` : `已发送停止信号给 ${agentId}`);
       await fetchControlState();
       await onBoardRefresh();
     } catch (e) {
-      onToast('error', e instanceof Error ? e.message : '停止失败');
+      onToast('error', e instanceof Error ? e.message : lang === 'en' ? 'Stop failed' : '停止失败');
     } finally {
       setBusyKey(null);
     }
@@ -212,7 +214,7 @@ export const AgentControlPanel: React.FC<Props> = ({
       });
       setPreviewData(res);
     } catch (e) {
-      onToast('error', e instanceof Error ? e.message : '预览失败');
+      onToast('error', e instanceof Error ? e.message : lang === 'en' ? 'Preview failed' : '预览失败');
     }
   };
 
@@ -222,18 +224,22 @@ export const AgentControlPanel: React.FC<Props> = ({
       await fetchControlState();
       await onBoardRefresh();
     } catch (e) {
-      onToast('error', e instanceof Error ? e.message : '切换暂停状态失败');
+      onToast('error', e instanceof Error ? e.message : lang === 'en' ? 'Failed to toggle pause' : '切换暂停状态失败');
     }
   };
 
   const handleDeleteAgent = async (agent: AgentConfig) => {
-    if (!window.confirm(`确认从 index.md 删除 Agent ${agent.id}？`)) return;
+    const confirmMsg =
+      lang === 'en'
+        ? `Remove agent @${agent.id} from index.md?`
+        : `确认从 index.md 删除 Agent ${agent.id}？`;
+    if (!window.confirm(confirmMsg)) return;
     try {
       await api.deleteAgent(agent.id);
       await fetchControlState();
       await onBoardRefresh();
     } catch (e) {
-      onToast('error', e instanceof Error ? e.message : '删除失败');
+      onToast('error', e instanceof Error ? e.message : lang === 'en' ? 'Delete failed' : '删除失败');
     }
   };
 
@@ -248,28 +254,42 @@ export const AgentControlPanel: React.FC<Props> = ({
       });
       if (mode === 'agent' && res.run) {
         setSelectedRunId(res.run.id);
-        onToast('agent.run.started', `已拉起 Merge Agent 合并 pboard/${sourceAgentId}`);
+        onToast(
+          'agent.run.started',
+          lang === 'en'
+            ? `Launched Merge Agent for pboard/${sourceAgentId}`
+            : `已拉起 Merge Agent 合并 pboard/${sourceAgentId}`
+        );
       } else {
-        onToast('info', `分支 pboard/${sourceAgentId} 已快速合并至 ${state?.base_branch}`);
+        onToast(
+          'info',
+          lang === 'en'
+            ? `Merged pboard/${sourceAgentId} into ${state?.base_branch}`
+            : `分支 pboard/${sourceAgentId} 已快速合并至 ${state?.base_branch}`
+        );
       }
       await fetchControlState();
       await onBoardRefresh();
     } catch (e) {
-      onToast('error', e instanceof Error ? e.message : '合并失败');
+      onToast('error', e instanceof Error ? e.message : lang === 'en' ? 'Merge failed' : '合并失败');
     } finally {
       setBusyKey(null);
     }
   };
 
   const handleCleanWorktree = async (agentId: string) => {
-    if (!window.confirm(`确认清理 ${agentId} 的隔离工作区与分支 pboard/${agentId}？未合并的改动将会丢弃。`)) return;
+    const confirmMsg =
+      lang === 'en'
+        ? `Clean isolated worktree and branch pboard/${agentId}? Unmerged changes will be discarded.`
+        : `确认清理 ${agentId} 的隔离工作区与分支 pboard/${agentId}？未合并的改动将会丢弃。`;
+    if (!window.confirm(confirmMsg)) return;
     setBusyKey(`clean:${agentId}`);
     try {
       await api.cleanWorktree(agentId, true);
-      onToast('info', `已清理 ${agentId} 隔离 Worktree 与分支`);
+      onToast('info', lang === 'en' ? `Cleaned worktree & branch for ${agentId}` : `已清理 ${agentId} 隔离 Worktree 与分支`);
       await fetchControlState();
     } catch (e) {
-      onToast('error', e instanceof Error ? e.message : '清理失败');
+      onToast('error', e instanceof Error ? e.message : lang === 'en' ? 'Cleanup failed' : '清理失败');
     } finally {
       setBusyKey(null);
     }
@@ -279,10 +299,10 @@ export const AgentControlPanel: React.FC<Props> = ({
     setBusyKey(`ensure:${agentId}`);
     try {
       await api.ensureWorktree(agentId, state?.base_branch || '');
-      onToast('info', `已为 ${agentId} 初始化隔离 Worktree`);
+      onToast('info', lang === 'en' ? `Initialized worktree for ${agentId}` : `已为 ${agentId} 初始化隔离 Worktree`);
       await fetchControlState();
     } catch (e) {
-      onToast('error', e instanceof Error ? e.message : '创建 Worktree 失败');
+      onToast('error', e instanceof Error ? e.message : lang === 'en' ? 'Failed to init worktree' : '创建 Worktree 失败');
     } finally {
       setBusyKey(null);
     }
@@ -291,7 +311,7 @@ export const AgentControlPanel: React.FC<Props> = ({
   if (loading && !state) {
     return (
       <div className="h-full flex items-center justify-center font-mono-geek text-xs" style={{ color: cfg.textMuted }}>
-        PROBING LOCAL CODEX &amp; PI ENGINES...
+        {t('probingEngines')}
       </div>
     );
   }
@@ -319,7 +339,7 @@ export const AgentControlPanel: React.FC<Props> = ({
       >
         <div className="flex flex-wrap items-center gap-2.5">
           <span className="font-bold tracking-wide" style={{ color: cfg.textPrimary }}>
-            ENGINES //
+            {t('enginesLabel')}
           </span>
           {state.engines.map((eng) => {
             const key = `${eng.engine}-${eng.runtime}-${eng.wsl_distro || 'default'}`;
@@ -368,7 +388,7 @@ export const AgentControlPanel: React.FC<Props> = ({
             onClick={() => void fetchControlState()}
             className="p-1.5 border cursor-pointer hover:bg-white/10"
             style={{ borderColor: cfg.border, color: cfg.textMuted }}
-            title="刷新探针与 Worktree 状态"
+            title={t('refreshProbes')}
           >
             <RefreshCw className="w-3.5 h-3.5" />
           </button>
@@ -397,7 +417,7 @@ export const AgentControlPanel: React.FC<Props> = ({
               borderColor: cfg.accent,
             }}
           >
-            <Plus className="w-3.5 h-3.5" /> 新增 CODEX / PI AGENT
+            <Plus className="w-3.5 h-3.5" /> {t('addAgentBtn')}
           </button>
         </div>
       </div>
@@ -411,10 +431,10 @@ export const AgentControlPanel: React.FC<Props> = ({
             <div className="flex items-center justify-between text-xs">
               <span className="font-bold flex items-center gap-1.5" style={{ color: cfg.textPrimary }}>
                 <Cpu className="w-3.5 h-3.5" style={{ color: cfg.accentText }} />
-                AGENT 实例池 ({state.agents.length})
+                {t('agentPoolTitle')} ({state.agents.length})
               </span>
               <span className="text-[11px]" style={{ color: cfg.textMuted }}>
-                仅支持 codex / pi · 分配任务后自动认领执行（无后台乱抢单）
+                {t('agentPoolHint')}
               </span>
             </div>
 
@@ -496,7 +516,7 @@ export const AgentControlPanel: React.FC<Props> = ({
                           className="text-[10px] px-1.5 py-0.2 border"
                           style={{ borderColor: cfg.border, color: cfg.textMuted }}
                         >
-                          {agent.isolation === 'worktree' ? 'WORKTREE 隔离' : 'SHARED 共享目录'}
+                          {agent.isolation === 'worktree' ? t('worktreeBadge') : t('sharedBadge')}
                         </span>
                       </div>
 
@@ -508,10 +528,10 @@ export const AgentControlPanel: React.FC<Props> = ({
                             borderColor: cfg.border,
                             color: agent.paused ? cfg.accentText : cfg.textSecondary,
                           }}
-                          title="暂停/恢复自动认领"
+                          title={t('pauseResumeTip')}
                         >
                           {agent.paused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
-                          {agent.paused ? '已暂停' : '接单中'}
+                          {agent.paused ? t('pausedLabel') : t('activeLabel')}
                         </button>
                         <button
                           onClick={() => {
@@ -520,7 +540,7 @@ export const AgentControlPanel: React.FC<Props> = ({
                           }}
                           className="p-1.5 border cursor-pointer hover:bg-white/10"
                           style={{ borderColor: cfg.border, color: cfg.textSecondary }}
-                          title="编辑配置"
+                          title={t('editConfigTip')}
                         >
                           <Edit3 className="w-3 h-3" />
                         </button>
@@ -528,7 +548,7 @@ export const AgentControlPanel: React.FC<Props> = ({
                           onClick={() => handleDeleteAgent(agent)}
                           className="p-1.5 border cursor-pointer hover:bg-white/10"
                           style={{ borderColor: cfg.border, color: cfg.dangerText }}
-                          title="删除 Agent"
+                          title={t('deleteAgentTip')}
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
@@ -577,7 +597,7 @@ export const AgentControlPanel: React.FC<Props> = ({
                             className="px-2 py-1 border text-[11px] cursor-pointer"
                             style={{ borderColor: cfg.borderStrong, color: cfg.textPrimary }}
                           >
-                            查看日志
+                            {t('viewLogs')}
                           </button>
                           <button
                             disabled={busyKey === `stop:${agent.id}`}
@@ -589,7 +609,7 @@ export const AgentControlPanel: React.FC<Props> = ({
                               color: '#ffffff',
                             }}
                           >
-                            <Square className="w-3 h-3" /> 强停并释放
+                            <Square className="w-3 h-3" /> {t('stopAndRelease')}
                           </button>
                         </div>
                       </div>
@@ -607,7 +627,7 @@ export const AgentControlPanel: React.FC<Props> = ({
                             color: cfg.textPrimary,
                           }}
                         >
-                          <option value="" className={optCls}>选择任务派发...</option>
+                          <option value="" className={optCls}>{t('pickTask')}</option>
                           {openTasks.map((t) => (
                             <option key={t.id} value={t.id} className={optCls}>
                               {t.id} · {t.title}
@@ -620,7 +640,7 @@ export const AgentControlPanel: React.FC<Props> = ({
                           onChange={(e) =>
                             setCustomPrompt((prev) => ({ ...prev, [agent.id]: e.target.value }))
                           }
-                          placeholder="或补充指令（支持直接执行）..."
+                          placeholder={t('customPromptPlaceholder')}
                           className="flex-1 min-w-[140px] px-2.5 py-1.5 border outline-none font-sans-geek"
                           style={{
                             backgroundColor: cfg.rootBg,
@@ -634,9 +654,9 @@ export const AgentControlPanel: React.FC<Props> = ({
                           onClick={() => handlePreview(agent)}
                           className="inline-flex items-center gap-1 px-2 py-1.5 border cursor-pointer disabled:opacity-35"
                           style={{ borderColor: cfg.borderStrong, color: cfg.textSecondary }}
-                          title="预览实际执行的 CLI 命令与注入 Prompt"
+                          title={t('previewCmdTip')}
                         >
-                          <Eye className="w-3.5 h-3.5" /> 预览
+                          <Eye className="w-3.5 h-3.5" /> {t('previewBtn')}
                         </button>
 
                         <button
@@ -649,7 +669,7 @@ export const AgentControlPanel: React.FC<Props> = ({
                             color: cfg.accentContrast,
                           }}
                         >
-                          <Play className="w-3.5 h-3.5" /> 执行
+                          <Play className="w-3.5 h-3.5" /> {t('runBtn')}
                         </button>
                       </div>
                     )}
@@ -664,7 +684,7 @@ export const AgentControlPanel: React.FC<Props> = ({
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-bold flex items-center gap-1.5" style={{ color: cfg.textPrimary }}>
                 <GitMerge className="w-3.5 h-3.5" style={{ color: cfg.successText }} />
-                轻量 WORKTREE 隔离区 &amp; MERGE AGENT 合并协调
+                {t('worktreeSection')}
               </span>
 
               <div className="flex items-center gap-2 flex-wrap text-[11px]">
@@ -691,7 +711,7 @@ export const AgentControlPanel: React.FC<Props> = ({
                     checked={autoCleanAfterMerge}
                     onChange={(e) => setAutoCleanAfterMerge(e.target.checked)}
                   />
-                  合并后自动清理
+                  {t('autoCleanMerge')}
                 </label>
               </div>
             </div>
@@ -701,14 +721,14 @@ export const AgentControlPanel: React.FC<Props> = ({
                 className="p-3 border text-xs font-sans-geek"
                 style={{ borderColor: cfg.border, backgroundColor: cfg.panelBg, color: cfg.textMuted }}
               >
-                当前项目 scope 目录尚未初始化 Git 提交记录，完成首次 `git commit` 后即可启用零冗余 `.pboard-worktrees/` 隔离与 Merge Agent 自动合并。
+                {t('noGitHint')}
               </div>
             ) : state.worktrees.length === 0 ? (
               <div
                 className="p-3 border text-xs font-sans-geek"
                 style={{ borderColor: cfg.border, backgroundColor: cfg.panelBg, color: cfg.textMuted }}
               >
-                暂无配置为 Worktree 隔离的 Agent。可在上方 Agent 配置中将隔离模式设为 `worktree`，系统会自动在 `.pboard-worktrees/` 下按需创建并在合并后一键清理（共享 `.git` 对象库，几乎不占额外磁盘）。
+                {t('noWorktreeHint')}
               </div>
             ) : (
               <div className="space-y-2.5">
@@ -722,13 +742,13 @@ export const AgentControlPanel: React.FC<Props> = ({
                       ? cfg.accentText
                       : cfg.textMuted;
 
-                  const statusLabel: Record<string, string> = {
-                    clean: 'CLEAN 可无冲突合并',
-                    conflict: 'CONFLICT 有冲突 · 建议 Merge Agent',
-                    dirty: `DIRTY ${wt.dirty_files} 未提交改动`,
-                    up_to_date: 'UP_TO_DATE 无新增提交',
-                    missing: '未初始化（运行时自动创建）',
-                    no_git: '非 Git 仓库',
+                  const wtStatusLabel: Record<string, string> = {
+                    clean: t('wt_clean'),
+                    conflict: t('wt_conflict'),
+                    dirty: `DIRTY ${wt.dirty_files} ${t('dirtySuffix')}`,
+                    up_to_date: t('wt_up_to_date'),
+                    missing: t('wt_missing'),
+                    no_git: t('wt_no_git'),
                   };
 
                   return (
@@ -748,7 +768,7 @@ export const AgentControlPanel: React.FC<Props> = ({
                             className="text-[10px] px-1.5 py-0.2 border font-semibold"
                             style={{ borderColor: `${statusColor}66`, color: statusColor }}
                           >
-                            {statusLabel[wt.merge_status] || wt.merge_status}
+                            {wtStatusLabel[wt.merge_status] || wt.merge_status}
                           </span>
                         </div>
 
@@ -761,7 +781,7 @@ export const AgentControlPanel: React.FC<Props> = ({
 
                       {wt.changed_files && wt.changed_files.length > 0 && (
                         <div className="text-[10.5px] truncate" style={{ color: cfg.textMuted }}>
-                          变更文件：{wt.changed_files.slice(0, 5).join(', ')}
+                          {t('changedFiles')} {wt.changed_files.slice(0, 5).join(', ')}
                           {wt.changed_files.length > 5 ? ` (+${wt.changed_files.length - 5})` : ''}
                         </div>
                       )}
@@ -779,7 +799,7 @@ export const AgentControlPanel: React.FC<Props> = ({
                               className="px-2.5 py-1 border cursor-pointer hover:bg-white/10"
                               style={{ borderColor: cfg.borderStrong, color: cfg.textPrimary }}
                             >
-                              + 初始化隔离区
+                              {t('initWorktree')}
                             </button>
                           ) : (
                             <>
@@ -795,7 +815,7 @@ export const AgentControlPanel: React.FC<Props> = ({
                                       color: '#ffffff',
                                     }}
                                   >
-                                    <GitMerge className="w-3 h-3" /> Merge Agent 合并
+                                    <GitMerge className="w-3 h-3" /> {t('mergeByAgent')}
                                   </button>
                                   {wt.merge_status === 'clean' && (
                                     <button
@@ -804,7 +824,7 @@ export const AgentControlPanel: React.FC<Props> = ({
                                       className="px-2.5 py-1 border cursor-pointer hover:bg-white/10"
                                       style={{ borderColor: cfg.borderStrong, color: cfg.textPrimary }}
                                     >
-                                      快速 Git 合并
+                                      {t('directMerge')}
                                     </button>
                                   )}
                                 </>
@@ -815,7 +835,7 @@ export const AgentControlPanel: React.FC<Props> = ({
                                 className="px-2 py-1 border cursor-pointer hover:bg-white/10"
                                 style={{ borderColor: `${cfg.danger}66`, color: cfg.dangerText }}
                               >
-                                清理 Worktree
+                                {t('cleanWorktree')}
                               </button>
                             </>
                           )}
@@ -839,7 +859,7 @@ export const AgentControlPanel: React.FC<Props> = ({
             <div className="flex items-center gap-2 overflow-x-auto">
               <Terminal className="w-3.5 h-3.5 shrink-0" style={{ color: cfg.accentText }} />
               {state.runs.length === 0 ? (
-                <span style={{ color: cfg.textMuted }}>尚无运行记录（在左侧派发任务或合并即可查看实时流）</span>
+                <span style={{ color: cfg.textMuted }}>{t('noRunsYet')}</span>
               ) : (
                 state.runs.slice(0, 8).map((r) => {
                   const active = selectedRunId === r.id;
@@ -949,10 +969,10 @@ export const AgentControlPanel: React.FC<Props> = ({
             {!selectedRun ? (
               <div className="h-full flex flex-col items-center justify-center gap-2 text-xs" style={{ color: cfg.textMuted }}>
                 <CheckCircle2 className="w-6 h-6 opacity-40" />
-                <div>就绪 · 选择左侧 Agent 派发任务或发起 Merge Agent 合并</div>
+                <div>{t('consoleReady')}</div>
               </div>
             ) : (selectedRun.events || []).length === 0 ? (
-              <div style={{ color: cfg.textMuted }}>等待进程输出流...</div>
+              <div style={{ color: cfg.textMuted }}>{t('waitingOutput')}</div>
             ) : (
               (selectedRun.events || []).map((ev) => {
                 const badgeColor =
@@ -1008,7 +1028,10 @@ export const AgentControlPanel: React.FC<Props> = ({
             setEditingAgent(null);
             await fetchControlState();
             await onBoardRefresh();
-            onToast('info', `已保存 Agent @${updated.id} 至 index.md`);
+            onToast(
+              'info',
+              lang === 'en' ? `Saved agent @${updated.id} to index.md` : `已保存 Agent @${updated.id} 至 index.md`
+            );
           }}
         />
       )}
@@ -1072,6 +1095,7 @@ const AgentEditorModal: React.FC<{
   onClose: () => void;
   onSave: (cfg: AgentConfig) => Promise<void>;
 }> = ({ agent, isNew, hostTag, wslDistros, palette, onClose, onSave }) => {
+  const { lang, t } = useI18n();
   const [form, setForm] = useState<AgentConfig>({
     ...agent,
     engine: agent.engine === 'pi' ? 'pi' : 'codex',
@@ -1099,7 +1123,7 @@ const AgentEditorModal: React.FC<{
         runtime: form.runtime || 'native',
         source: '',
         models: [],
-        error: e instanceof Error ? e.message : '扫描失败',
+        error: e instanceof Error ? e.message : lang === 'en' ? 'Scan failed' : '扫描失败',
       });
     } finally {
       setScanningModels(false);
@@ -1150,7 +1174,7 @@ const AgentEditorModal: React.FC<{
           style={{ backgroundColor: cfg.panelBgAlt, borderColor: cfg.border }}
         >
           <span className="font-bold" style={{ color: cfg.accentText }}>
-            {isNew ? 'NEW_AGENT // CODEX OR PI' : `EDIT_AGENT // @${agent.id}`}
+            {isNew ? t('newAgentTitle') : `${t('editAgentTitle')} @${agent.id}`}
           </span>
           <button onClick={onClose} className="p-1 border cursor-pointer" style={{ borderColor: cfg.border }}>
             <X className="w-3.5 h-3.5" />
@@ -1172,11 +1196,11 @@ const AgentEditorModal: React.FC<{
               />
             </label>
             <label className="space-y-1">
-              <span style={{ color: cfg.textMuted }}>显示名称</span>
+              <span style={{ color: cfg.textMuted }}>{t('displayName')}</span>
               <input
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
-                placeholder="Codex 后端工程师"
+                placeholder={t('agentDisplayPlaceholder')}
                 className="w-full px-2.5 py-1.5 border outline-none font-sans-geek"
                 style={inputStyle}
               />
@@ -1185,7 +1209,7 @@ const AgentEditorModal: React.FC<{
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <label className="space-y-1">
-              <span style={{ color: cfg.textMuted }}>引擎 ENGINE</span>
+              <span style={{ color: cfg.textMuted }}>{t('engineLabel')}</span>
               <select
                 value={form.engine}
                 onChange={(e) => setForm({ ...form, engine: e.target.value as 'codex' | 'pi' })}
@@ -1198,33 +1222,33 @@ const AgentEditorModal: React.FC<{
             </label>
 
             <label className="space-y-1">
-              <span style={{ color: cfg.textMuted }}>运行位置 RUNTIME</span>
+              <span style={{ color: cfg.textMuted }}>{t('runtimeLabel')}</span>
               <select
                 value={form.runtime || 'native'}
                 onChange={(e) => setForm({ ...form, runtime: e.target.value as 'native' | 'wsl' })}
                 className="w-full px-2 py-1.5 border outline-none"
                 style={inputStyle}
               >
-                <option value="native" className={optCls}>本机原生 ({hostTag})</option>
-                <option value="wsl" className={optCls}>WSL 子系统</option>
+                <option value="native" className={optCls}>{t('runtimeNative')} ({hostTag})</option>
+                <option value="wsl" className={optCls}>{t('runtimeWSL')}</option>
               </select>
             </label>
 
             <label className="space-y-1">
-              <span style={{ color: cfg.textMuted }}>工作区隔离</span>
+              <span style={{ color: cfg.textMuted }}>{t('isolationLabel')}</span>
               <select
                 value={form.isolation || 'worktree'}
                 onChange={(e) => setForm({ ...form, isolation: e.target.value })}
                 className="w-full px-2 py-1.5 border outline-none"
                 style={inputStyle}
               >
-                <option value="worktree" className={optCls}>独立 Worktree</option>
-                <option value="shared" className={optCls}>共享项目目录</option>
+                <option value="worktree" className={optCls}>{t('isoWorktree')}</option>
+                <option value="shared" className={optCls}>{t('isoShared')}</option>
               </select>
             </label>
 
             <label className="space-y-1">
-              <span style={{ color: cfg.textMuted }}>角色 ROLE</span>
+              <span style={{ color: cfg.textMuted }}>{t('roleLabel')}</span>
               <input
                 value={form.role || ''}
                 onChange={(e) => setForm({ ...form, role: e.target.value })}
@@ -1238,7 +1262,7 @@ const AgentEditorModal: React.FC<{
           {form.runtime === 'wsl' && (
             <div className="grid grid-cols-2 gap-2.5 p-2.5 border" style={{ borderColor: `${cfg.info}44`, backgroundColor: `${cfg.info}0d` }}>
               <label className="space-y-1">
-                <span style={{ color: cfg.info }}>WSL 发行版 DISTRO (留空走默认)</span>
+                <span style={{ color: cfg.info }}>{t('wslDistroLabel')}</span>
                 {wslDistros.length > 0 ? (
                   <select
                     value={form.wsl_distro || ''}
@@ -1246,7 +1270,7 @@ const AgentEditorModal: React.FC<{
                     className="w-full px-2 py-1.5 border outline-none"
                     style={inputStyle}
                   >
-                    <option value="" className={optCls}>默认 WSL 发行版</option>
+                    <option value="" className={optCls}>{t('wslDefaultDistro')}</option>
                     {wslDistros.map((d) => (
                       <option key={d} value={d} className={optCls}>{d}</option>
                     ))}
@@ -1255,14 +1279,14 @@ const AgentEditorModal: React.FC<{
                   <input
                     value={form.wsl_distro || ''}
                     onChange={(e) => setForm({ ...form, wsl_distro: e.target.value })}
-                    placeholder="如 Ubuntu（留空用默认 WSL）"
+                    placeholder={t('wslDistroPlaceholder')}
                     className="w-full px-2.5 py-1.5 border outline-none"
                     style={inputStyle}
                   />
                 )}
               </label>
               <div className="text-[11px] font-sans-geek flex items-center" style={{ color: cfg.textSecondary }}>
-                Windows 路径（如 <code className="font-mono-geek mx-0.5">D:\Proj</code> 或 <code className="font-mono-geek mx-0.5">\\wsl.localhost\...</code>）执行时会自动映射为 WSL 内 Linux 路径。
+                {t('wslPathTip')}
               </div>
             </div>
           )}
@@ -1278,8 +1302,8 @@ const AgentEditorModal: React.FC<{
                   className="w-full px-2 py-1.5 border outline-none"
                   style={inputStyle}
                 >
-                  <option value="workspace-write" className={optCls}>workspace-write (推荐)</option>
-                  <option value="read-only" className={optCls}>read-only (只读评审)</option>
+                  <option value="workspace-write" className={optCls}>{t('sandboxRecommended')}</option>
+                  <option value="read-only" className={optCls}>{t('sandboxReadOnly')}</option>
                   <option value="danger-full-access" className={optCls}>danger-full-access</option>
                 </select>
               </label>
@@ -1287,7 +1311,7 @@ const AgentEditorModal: React.FC<{
           ) : (
             <div className="grid grid-cols-2 gap-2.5">
               <label className="space-y-1">
-                <span style={{ color: cfg.textMuted }}>PI TOOLS 白名单</span>
+                <span style={{ color: cfg.textMuted }}>{t('piToolsWhitelist')}</span>
                 <input
                   value={form.tools || ''}
                   onChange={(e) => setForm({ ...form, tools: e.target.value })}
@@ -1318,13 +1342,13 @@ const AgentEditorModal: React.FC<{
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="font-bold" style={{ color: cfg.textPrimary }}>
-                  模型选择 MODEL
+                  {t('modelPickerTitle')}
                 </span>
                 <span className="text-[10.5px]" style={{ color: cfg.textMuted }}>
                   {scanningModels
-                    ? '正在扫描本机/WSL 可用模型...'
+                    ? t('scanningModels')
                     : scanResult
-                    ? `已扫描 ${scanResult.models.length} 个 (${scanResult.source})`
+                    ? `${t('scannedCount')} ${scanResult.models.length} ${t('modelsUnit')} (${scanResult.source})`
                     : ''}
                 </span>
               </div>
@@ -1336,7 +1360,7 @@ const AgentEditorModal: React.FC<{
                 style={{ borderColor: cfg.borderStrong, color: cfg.textSecondary }}
               >
                 <RefreshCw className={`w-3 h-3 ${scanningModels ? 'animate-spin' : ''}`} />
-                重新扫描
+                {t('rescanBtn')}
               </button>
             </div>
 
@@ -1350,7 +1374,7 @@ const AgentEditorModal: React.FC<{
               <input
                 value={modelQuery}
                 onChange={(e) => setModelQuery(e.target.value)}
-                placeholder="筛选已扫描模型（如 gpt / deepseek / kimi / qwen）..."
+                placeholder={t('filterModelPlaceholder')}
                 className="flex-1 px-2.5 py-1.5 border outline-none text-xs"
                 style={{ backgroundColor: cfg.panelBg, borderColor: cfg.border, color: cfg.textPrimary }}
               />
@@ -1360,9 +1384,9 @@ const AgentEditorModal: React.FC<{
                   onClick={() => setForm({ ...form, model: '' })}
                   className="px-2 py-1 border text-[10.5px] cursor-pointer shrink-0"
                   style={{ borderColor: cfg.border, color: cfg.textMuted }}
-                  title="清除自定义模型，恢复跟随引擎默认"
+                  title={t('clearCustomModelTip')}
                 >
-                  已选: {form.model.length > 20 ? form.model.slice(0, 20) + '…' : form.model} ×
+                  {t('selectedModelPrefix')} {form.model.length > 20 ? form.model.slice(0, 20) + '…' : form.model} ×
                 </button>
               )}
             </div>
@@ -1381,8 +1405,8 @@ const AgentEditorModal: React.FC<{
                   color: !form.model ? cfg.accentText : cfg.textSecondary,
                 }}
               >
-                <span className="font-semibold">跟随引擎默认模型（不传 --model）</span>
-                {!form.model && <span className="text-[10px] font-bold">✓ 默认</span>}
+                <span className="font-semibold">{t('followDefaultModel')}</span>
+                {!form.model && <span className="text-[10px] font-bold">{t('selectedDefault')}</span>}
               </button>
 
               {filteredModels.map((m) => {
@@ -1431,17 +1455,15 @@ const AgentEditorModal: React.FC<{
 
           <label className="block space-y-1">
             <span style={{ color: cfg.textMuted }}>
-              {form.runtime === 'wsl'
-                ? 'WSL 内 Linux 可执行路径 BINARY_PATH (可选，留空自动探测)'
-                : '本机可执行路径 BINARY_PATH (可选，留空自动探测)'}
+              {form.runtime === 'wsl' ? t('binaryPathWSL') : t('binaryPathNative')}
             </span>
             <input
               value={form.binary_path || ''}
               onChange={(e) => setForm({ ...form, binary_path: e.target.value })}
               placeholder={
                 form.runtime === 'wsl'
-                  ? '如 /home/user/.local/bin/pi 或留空自动探测'
-                  : '如 C:\\Users\\...\\pi.cmd 或留空自动探测'
+                  ? t('binaryPathWSLPlaceholder')
+                  : t('binaryPathNativePlaceholder')
               }
               className="w-full px-2.5 py-1.5 border outline-none"
               style={inputStyle}
@@ -1449,12 +1471,12 @@ const AgentEditorModal: React.FC<{
           </label>
 
           <label className="block space-y-1">
-            <span style={{ color: cfg.textMuted }}>附加角色提示词 SYSTEM_PROMPT_APPEND (可选)</span>
+            <span style={{ color: cfg.textMuted }}>{t('sysPromptAppend')}</span>
             <textarea
               rows={3}
               value={form.system_prompt_append || ''}
               onChange={(e) => setForm({ ...form, system_prompt_append: e.target.value })}
-              placeholder="例如：修改代码前先跑测试，严禁改动无关模块..."
+              placeholder={t('sysPromptPlaceholder')}
               className="w-full px-2.5 py-1.5 border outline-none font-sans-geek"
               style={inputStyle}
             />
@@ -1467,7 +1489,7 @@ const AgentEditorModal: React.FC<{
                 checked={form.auto_claim}
                 onChange={(e) => setForm({ ...form, auto_claim: e.target.checked })}
               />
-              <span className="font-sans-geek">分配任务时自动认领并拉起执行</span>
+              <span className="font-sans-geek">{t('autoClaimToggle')}</span>
             </label>
             <label className="inline-flex items-center gap-1.5 cursor-pointer">
               <input
@@ -1475,13 +1497,13 @@ const AgentEditorModal: React.FC<{
                 checked={Boolean(form.is_merger)}
                 onChange={(e) => setForm({ ...form, is_merger: e.target.checked })}
               />
-              <span className="font-sans-geek">设为 Merge 合并协调 Agent</span>
+              <span className="font-sans-geek">{t('isMergerToggle')}</span>
             </label>
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={onClose} className="px-3 py-1.5 border cursor-pointer" style={{ borderColor: cfg.border, color: cfg.textMuted }}>
-              CANCEL
+              {t('cancel')}
             </button>
             <button
               type="submit"
@@ -1489,7 +1511,7 @@ const AgentEditorModal: React.FC<{
               className="px-4 py-1.5 border font-bold cursor-pointer"
               style={{ borderColor: cfg.accent, backgroundColor: cfg.accent, color: cfg.accentContrast }}
             >
-              {saving ? 'SAVING...' : 'SAVE_AGENT'}
+              {saving ? t('saving') : t('saveAgent')}
             </button>
           </div>
         </form>

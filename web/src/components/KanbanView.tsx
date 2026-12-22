@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Search } from 'lucide-react';
+import { useI18n } from '../i18n';
 import type { AgentConfig, G4Palette, Goal, Task, TaskStatus } from '../types';
 import { G4_PALETTES, getStatusVisual, optionClass, STATUS_LABELS, STATUS_ORDER } from '../utils/format';
 import { TaskCard } from './TaskCard';
@@ -25,6 +26,7 @@ export const KanbanView: React.FC<Props> = ({
   onDropStatus,
   onOpenCreateTask,
 }) => {
+  const { t, statusLabel } = useI18n();
   const [goalFilter, setGoalFilter] = useState('');
   const [agentFilter, setAgentFilter] = useState('');
   const [search, setSearch] = useState('');
@@ -83,7 +85,7 @@ export const KanbanView: React.FC<Props> = ({
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="grep id / title / tag..."
+              placeholder={t('searchPlaceholder')}
               className="bg-transparent outline-none w-44 text-xs"
               style={{ color: cfg.textPrimary }}
             />
@@ -95,7 +97,7 @@ export const KanbanView: React.FC<Props> = ({
             className="px-2.5 py-1.5 border outline-none cursor-pointer text-xs"
             style={{ backgroundColor: cfg.rootBg, borderColor: cfg.border, color: cfg.textPrimary }}
           >
-            <option value="" className={optionClass(palette)}>goal:* ({goals.length})</option>
+            <option value="" className={optionClass(palette)}>{t('allGoals')} ({goals.length})</option>
             {goals.map((g) => (
               <option key={g.id} value={g.id} className={optionClass(palette)}>
                 {g.id} // {g.title}
@@ -109,7 +111,7 @@ export const KanbanView: React.FC<Props> = ({
             className="px-2.5 py-1.5 border outline-none cursor-pointer text-xs"
             style={{ backgroundColor: cfg.rootBg, borderColor: cfg.border, color: cfg.textPrimary }}
           >
-            <option value="" className={optionClass(palette)}>agent:*</option>
+            <option value="" className={optionClass(palette)}>{t('allAgents')}</option>
             {agents.map((a) => (
               <option key={a.id} value={a.id} className={optionClass(palette)}>
                 @{a.id} ({a.name})
@@ -120,7 +122,7 @@ export const KanbanView: React.FC<Props> = ({
 
         <div className="flex items-center gap-3">
           <span className="text-[11px] hidden lg:inline" style={{ color: cfg.textMuted }}>
-            [DRAG] 切换进度 · [@SELECT] 触发自动认领 · [N] 新建
+            {t('kanbanHint')}
           </span>
           <button
             onClick={() => onOpenCreateTask(goalFilter || undefined)}
@@ -131,7 +133,7 @@ export const KanbanView: React.FC<Props> = ({
               borderColor: cfg.accent,
             }}
           >
-            <Plus className="w-3.5 h-3.5" /> NEW_TASK
+            <Plus className="w-3.5 h-3.5" /> {t('newTask')}
           </button>
         </div>
       </div>
@@ -176,7 +178,7 @@ export const KanbanView: React.FC<Props> = ({
                       className="text-xs font-semibold truncate"
                       style={{ color: cfg.textPrimary }}
                     >
-                      {STATUS_LABELS[status].zh}
+                      {statusLabel(status)}
                     </span>
                     <span
                       className="text-[10px] uppercase hidden xl:inline"
@@ -205,7 +207,7 @@ export const KanbanView: React.FC<Props> = ({
                       color: cfg.dangerText,
                     }}
                   >
-                    AUTO_RULE // idle &gt; 72h =&gt; STALLED
+                    {t('stalledRule')}
                   </div>
                 )}
 
@@ -215,7 +217,7 @@ export const KanbanView: React.FC<Props> = ({
                       className="h-20 border border-dashed flex items-center justify-center font-mono-geek text-[11px]"
                       style={{ borderColor: cfg.border, color: cfg.textMuted }}
                     >
-                      DROP_ZONE
+                      {t('dropZone')}
                     </div>
                   ) : (
                     colTasks.map((task) => (

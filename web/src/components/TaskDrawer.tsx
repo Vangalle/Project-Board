@@ -10,6 +10,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { useI18n } from '../i18n';
 import type { AgentConfig, CommMessage, G4Palette, Task, TaskStatus } from '../types';
 import {
   formatDateTime,
@@ -56,6 +57,7 @@ export const TaskDrawer: React.FC<Props> = ({
   onUpdate,
   onDelete,
 }) => {
+  const { lang, t, statusLabel } = useI18n();
   const [note, setNote] = useState('');
   const [newFile, setNewFile] = useState('');
   const [newCommit, setNewCommit] = useState('');
@@ -104,7 +106,7 @@ export const TaskDrawer: React.FC<Props> = ({
                   borderColor: vis.badgeBorder,
                 }}
               >
-                {task.status_label_zh}
+                {statusLabel(task.effective_status)}
               </span>
             </div>
             <h3 className="text-sm font-semibold font-sans-geek leading-snug">{task.title}</h3>
@@ -126,9 +128,11 @@ export const TaskDrawer: React.FC<Props> = ({
             >
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
               <div>
-                <div className="font-bold">AUTO_STALLED &gt; 72H</div>
+                <div className="font-bold">{t('stalledAlertTitle')}</div>
                 <div className="opacity-85 font-sans-geek mt-0.5">
-                  已超过 {Math.round(task.stalled_hours || 0)} 小时未推进。下方追加进度日志即可自动恢复为「任务中」。
+                  {lang === 'en'
+                    ? `${Math.round(task.stalled_hours || 0)} ${t('stalledAlertDesc')}`
+                    : `已超过 ${Math.round(task.stalled_hours || 0)} ${t('stalledAlertDesc')}`}
                 </div>
               </div>
             </div>
@@ -141,7 +145,7 @@ export const TaskDrawer: React.FC<Props> = ({
           >
             <div className="grid grid-cols-2 gap-3">
               <label className="space-y-1">
-                <span style={{ color: cfg.textMuted }}>ASSIGN_AGENT</span>
+                <span style={{ color: cfg.textMuted }}>{t('assignAgent')}</span>
                 <select
                   disabled={busy}
                   value={task.assignee || ''}
@@ -149,7 +153,7 @@ export const TaskDrawer: React.FC<Props> = ({
                   className="w-full px-2.5 py-1.5 border outline-none cursor-pointer"
                   style={{ backgroundColor: cfg.panelBg, borderColor: cfg.border, color: cfg.textPrimary }}
                 >
-                  <option value="" className={optionClass(palette)}>@unassigned</option>
+                  <option value="" className={optionClass(palette)}>{t('unassignedOption')}</option>
                   {agents.map((a) => (
                     <option key={a.id} value={a.id} className={optionClass(palette)}>
                       @{a.id} ({a.name})
@@ -159,7 +163,7 @@ export const TaskDrawer: React.FC<Props> = ({
               </label>
 
               <label className="space-y-1">
-                <span style={{ color: cfg.textMuted }}>STATUS_TAG</span>
+                <span style={{ color: cfg.textMuted }}>{t('statusTag')}</span>
                 <select
                   disabled={busy}
                   value={task.effective_status}
@@ -171,7 +175,7 @@ export const TaskDrawer: React.FC<Props> = ({
                 >
                   {STATUS_ORDER.map((st) => (
                     <option key={st} value={st} className={optionClass(palette)}>
-                      {STATUS_LABELS[st].code} · {STATUS_LABELS[st].zh}
+                      {STATUS_LABELS[st].code} · {statusLabel(st)}
                     </option>
                   ))}
                 </select>
@@ -201,17 +205,17 @@ export const TaskDrawer: React.FC<Props> = ({
                       color: cfg.accentContrast,
                     }}
                   >
-                    <Zap className="w-3 h-3" /> CLAIM
+                    <Zap className="w-3 h-3" /> {t('claimNow')}
                   </button>
                 </div>
 
                 <button
                   disabled={busy}
-                  onClick={() => runAction(() => onComplete(task.id, note || '验收完成', []))}
+                  onClick={() => runAction(() => onComplete(task.id, note || (lang === 'en' ? 'Completed' : '验收完成'), []))}
                   className="inline-flex items-center gap-1 px-3 py-1.5 border font-semibold cursor-pointer"
                   style={{ borderColor: `${cfg.success}77`, color: cfg.successText, backgroundColor: `${cfg.success}14` }}
                 >
-                  <CheckCircle2 className="w-3 h-3" /> COMPLETE
+                  <CheckCircle2 className="w-3 h-3" /> {t('markComplete')}
                 </button>
 
                 {task.assignee && (
@@ -221,7 +225,7 @@ export const TaskDrawer: React.FC<Props> = ({
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 border cursor-pointer"
                     style={{ borderColor: cfg.border, color: cfg.textMuted }}
                   >
-                    <RotateCcw className="w-3 h-3" /> RELEASE
+                    <RotateCcw className="w-3 h-3" /> {t('releaseClaim')}
                   </button>
                 )}
               </div>
@@ -231,25 +235,25 @@ export const TaskDrawer: React.FC<Props> = ({
           {/* Assignment & Claim Provenance */}
           <div className="grid grid-cols-3 gap-2 text-[11px]">
             <div className="p-2 border" style={{ borderColor: cfg.border, backgroundColor: cfg.rootBg }}>
-              <div style={{ color: cfg.textMuted }}>执行 / 分配给</div>
+              <div style={{ color: cfg.textMuted }}>{t('execAssignee')}</div>
               <div className="font-semibold mt-0.5" style={{ color: getAgentColor(task.assignee, agents, palette) }}>
-                {task.assignee ? `@${task.assignee}` : '未分配'}
+                {task.assignee ? `@${task.assignee}` : t('unassignedText')}
               </div>
             </div>
             <div className="p-2 border" style={{ borderColor: cfg.border, backgroundColor: cfg.rootBg }}>
-              <div style={{ color: cfg.textMuted }}>分配者 / 来源</div>
+              <div style={{ color: cfg.textMuted }}>{t('assignerSource')}</div>
               <div className="font-semibold mt-0.5" style={{ color: cfg.textPrimary }}>
                 {task.claim_source === 'self'
-                  ? '自主认领 (Self)'
+                  ? t('selfClaimLabel')
                   : task.assigned_by
                   ? `@${task.assigned_by}`
                   : '--'}
               </div>
             </div>
             <div className="p-2 border" style={{ borderColor: cfg.border, backgroundColor: cfg.rootBg }}>
-              <div style={{ color: cfg.textMuted }}>认领锁定者</div>
+              <div style={{ color: cfg.textMuted }}>{t('claimLocker')}</div>
               <div className="font-semibold mt-0.5" style={{ color: task.claimed_by ? cfg.accentText : cfg.textMuted }}>
-                {task.claimed_by ? `@${task.claimed_by}` : '未认领'}
+                {task.claimed_by ? `@${task.claimed_by}` : t('notClaimed')}
               </div>
             </div>
           </div>
@@ -257,10 +261,10 @@ export const TaskDrawer: React.FC<Props> = ({
           {/* Timestamps */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
             {[
-              { k: 'CREATED', v: formatDateTime(task.created_at) },
-              { k: 'STARTED', v: formatDateTime(task.started_at) },
-              { k: 'ACTIVE', v: formatDateTime(task.last_activity_at) },
-              { k: 'DONE', v: formatDateTime(task.completed_at) },
+              { k: t('created'), v: formatDateTime(task.created_at) },
+              { k: t('started'), v: formatDateTime(task.started_at) },
+              { k: t('active'), v: formatDateTime(task.last_activity_at) },
+              { k: t('doneTime'), v: formatDateTime(task.completed_at) },
             ].map((it) => (
               <div
                 key={it.k}
@@ -277,7 +281,7 @@ export const TaskDrawer: React.FC<Props> = ({
           <div className="space-y-1.5">
             <div className="font-semibold flex items-center gap-1.5" style={{ color: cfg.textSecondary }}>
               <FileCode2 className="w-3.5 h-3.5" style={{ color: cfg.info }} />
-              CODE_FILES ({task.code_files?.length || 0})
+              {t('codeFiles')} ({task.code_files?.length || 0})
             </div>
             {task.code_files?.map((cf) => (
               <div
@@ -325,7 +329,7 @@ export const TaskDrawer: React.FC<Props> = ({
           <div className="space-y-1.5">
             <div className="font-semibold flex items-center gap-1.5" style={{ color: cfg.textSecondary }}>
               <GitCommitHorizontal className="w-3.5 h-3.5" style={{ color: cfg.accentText }} />
-              GIT_COMMITS ({task.enriched_commits?.length || 0})
+              {t('gitCommits')} ({task.enriched_commits?.length || 0})
             </div>
             {task.enriched_commits?.map((c) => (
               <div
@@ -369,13 +373,13 @@ export const TaskDrawer: React.FC<Props> = ({
           {/* Append Progress */}
           <div className="space-y-1.5">
             <div className="font-semibold" style={{ color: cfg.textSecondary }}>
-              APPEND_PROGRESS_LOG
+              {t('appendLog')}
             </div>
             <div className="flex gap-1.5">
               <input
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder="输入推进日志（自动刷新 last_activity_at）..."
+                placeholder={t('logPlaceholder')}
                 className="flex-1 px-2.5 py-1.5 border outline-none font-sans-geek"
                 style={{ backgroundColor: cfg.rootBg, borderColor: cfg.border, color: cfg.textPrimary }}
               />
@@ -394,7 +398,7 @@ export const TaskDrawer: React.FC<Props> = ({
                   color: cfg.accentContrast,
                 }}
               >
-                LOG
+                {t('logBtn')}
               </button>
             </div>
           </div>
@@ -402,7 +406,7 @@ export const TaskDrawer: React.FC<Props> = ({
           {/* Raw Markdown */}
           <div className="space-y-1">
             <div className="flex justify-between text-[11px]" style={{ color: cfg.textMuted }}>
-              <span>RAW_MARKDOWN</span>
+              <span>{t('rawMarkdown')}</span>
               <span className="truncate max-w-[260px]">{task.file_path}</span>
             </div>
             <pre
@@ -417,7 +421,7 @@ export const TaskDrawer: React.FC<Props> = ({
           {taskComms.length > 0 && (
             <div className="space-y-1.5">
               <div className="font-semibold" style={{ color: cfg.textSecondary }}>
-                TASK_COMMS ({taskComms.length})
+                {t('linkedComms')} ({taskComms.length})
               </div>
               {taskComms.map((c) => (
                 <div
@@ -442,7 +446,8 @@ export const TaskDrawer: React.FC<Props> = ({
               disabled={busy}
               onClick={() =>
                 runAction(async () => {
-                  if (window.confirm(`确认删除任务 ${task.id}？`)) {
+                  const msg = lang === 'en' ? `Delete task ${task.id}?` : `确认删除任务 ${task.id}？`;
+                  if (window.confirm(msg)) {
                     await onDelete(task.id);
                     onClose();
                   }
@@ -451,7 +456,7 @@ export const TaskDrawer: React.FC<Props> = ({
               className="inline-flex items-center gap-1 cursor-pointer"
               style={{ color: '#fb7185' }}
             >
-              <Trash2 className="w-3.5 h-3.5" /> RM_TASK_FILE
+              <Trash2 className="w-3.5 h-3.5" /> {t('deleteTaskFile')}
             </button>
           </div>
         </div>

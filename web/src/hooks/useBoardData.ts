@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
+import { useI18n, type I18nKey } from '../i18n';
 import type {
   BoardSnapshot,
   DispatchRecord,
@@ -27,18 +28,21 @@ export interface BoardState {
   dismissToast: (id: string) => void;
 }
 
-const EVENT_LABELS: Record<string, string> = {
-  'task.assigned': '任务已分配，等待 Agent 自动认领',
-  'task.claimed': 'Agent 已自动认领任务',
-  'task.completed': '任务已完成',
-  'task.created': '新建任务',
-  'task.stalled': '任务超过 3 天未推进，已自动标为搁置',
-  'goal.created': '新建分目标',
-  'comm.posted': '收到新的 Agent 文件消息',
-  'board.reloaded': '文件变更已实时同步',
+const EVENT_KEYS: Record<string, I18nKey> = {
+  'task.assigned': 'ev_task_assigned',
+  'task.claimed': 'ev_task_claimed',
+  'task.completed': 'ev_task_completed',
+  'task.created': 'ev_task_created',
+  'task.stalled': 'ev_task_stalled',
+  'goal.created': 'ev_goal_created',
+  'comm.posted': 'ev_comm_posted',
+  'board.reloaded': 'ev_board_reloaded',
 };
 
 export function useBoardData(): BoardState {
+  const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
   const [snapshot, setSnapshot] = useState<BoardSnapshot | null>(null);
   const [swimlanes, setSwimlanes] = useState<SwimlaneView | null>(null);
   const [tree, setTree] = useState<TreeGraph | null>(null);
@@ -95,7 +99,7 @@ export function useBoardData(): BoardState {
       setDispatches(disp.dispatches || []);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '连接后端失败');
+      setError(err instanceof Error ? err.message : tRef.current('backendErr'));
     } finally {
       setLoading(false);
     }
@@ -147,7 +151,8 @@ export function useBoardData(): BoardState {
           void refreshAll();
           try {
             const parsed = JSON.parse((evt as MessageEvent).data || '{}');
-            const label = EVENT_LABELS[evName];
+            const evKey = EVENT_KEYS[evName];
+            const label = evKey ? tRef.current(evKey) : '';
             if (label) {
               const detail = [parsed.entity_id, parsed.agent_id ? `@${parsed.agent_id}` : '']
                 .filter(Boolean)

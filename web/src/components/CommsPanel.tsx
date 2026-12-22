@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowRight, FileText, Info, Send, Terminal } from 'lucide-react';
+import { useI18n } from '../i18n';
 import type { AgentConfig, CommKind, CommMessage, G4Palette, Task } from '../types';
 import { formatDateTime, G4_PALETTES, getAgentColor, optionClass } from '../utils/format';
 
@@ -18,16 +19,6 @@ interface Props {
   onSelectTask: (taskId: string) => void;
 }
 
-const KIND_ZH: Record<CommKind, string> = {
-  handoff: '任务交接',
-  claim_request: '分配通知',
-  claim_ack: '认领回执',
-  update: '进度同步',
-  question: '协作提问',
-  review: '代码评审',
-  blocker: '阻塞告警',
-};
-
 export const CommsPanel: React.FC<Props> = ({
   comms,
   agents,
@@ -36,6 +27,7 @@ export const CommsPanel: React.FC<Props> = ({
   onPostComm,
   onSelectTask,
 }) => {
+  const { t, commKindLabel } = useI18n();
   const [fromAgent, setFromAgent] = useState('user');
   const [toAgent, setToAgent] = useState('*');
   const [taskId, setTaskId] = useState('');
@@ -83,9 +75,9 @@ export const CommsPanel: React.FC<Props> = ({
           <Info className="w-4 h-4 shrink-0 mt-0.5" style={{ color: cfg.info }} />
           <div>
             <span className="font-semibold" style={{ color: cfg.textPrimary }}>
-              什么是「协作消息」？
+              {t('commsExplainTitle')}
             </span>{' '}
-            这是多 Agent 之间以真实 Markdown 文件（<code className="font-mono-geek">.pboard/comms/*.md</code>）作为介质的留言板：每次在看板分配任务、Agent 认领回执、跨 Agent 交接上下文（例如后端写完 API 通知前端）、或者 Merge Agent 合并分支后，都会自动在这里留下可追溯的文件记录；你也可以在右侧手动给指定 Agent 留指令。
+            {t('commsExplainBody')}
           </div>
         </div>
 
@@ -97,10 +89,10 @@ export const CommsPanel: React.FC<Props> = ({
           <div className="flex items-center gap-1.5 flex-wrap">
             {(
               [
-                { id: 'all', label: `全部 (${comms.length})` },
-                { id: 'handoff', label: '任务交接 / 同步' },
-                { id: 'claim', label: '分配与认领回执' },
-                { id: 'blocker', label: '阻塞 / 提问 / 评审' },
+                { id: 'all', label: `${t('filterAll')} (${comms.length})` },
+                { id: 'handoff', label: t('filterHandoff') },
+                { id: 'claim', label: t('filterClaim') },
+                { id: 'blocker', label: t('filterBlocker') },
               ] as const
             ).map((f) => {
               const active = filterGroup === f.id;
@@ -121,12 +113,12 @@ export const CommsPanel: React.FC<Props> = ({
               );
             })}
           </div>
-          <span style={{ color: cfg.textMuted }}>{visibleComms.length} 条文件记录</span>
+          <span style={{ color: cfg.textMuted }}>{visibleComms.length} {t('fileRecords')}</span>
         </div>
 
         {visibleComms.length === 0 ? (
           <div className="p-8 text-center text-xs" style={{ color: cfg.textMuted }}>
-            当前筛选下暂无协作消息文件
+            {t('commsEmpty')}
           </div>
         ) : (
           visibleComms.map((c) => (
@@ -150,7 +142,7 @@ export const CommsPanel: React.FC<Props> = ({
                           : getAgentColor(c.to_agent, agents, palette),
                     }}
                   >
-                    {c.to_agent === '*' ? '全体广播 (@*)' : `@${c.to_agent}`}
+                    {c.to_agent === '*' ? t('broadcastAll') : `@${c.to_agent}`}
                   </span>
                   <span
                     className="text-[10px] px-1.5 py-0.2 border"
@@ -160,7 +152,7 @@ export const CommsPanel: React.FC<Props> = ({
                       backgroundColor: cfg.accentSoft,
                     }}
                   >
-                    {KIND_ZH[c.kind] || c.kind}
+                    {commKindLabel(c.kind) || c.kind}
                   </span>
                   {c.task_id && (
                     <button
@@ -204,32 +196,32 @@ export const CommsPanel: React.FC<Props> = ({
       >
         <div className="font-bold flex items-center gap-1.5" style={{ color: cfg.accentText }}>
           <Terminal className="w-3.5 h-3.5" />
-          给 Agent 写协作留言（落盘 .md）
+          {t('writeCommTitle')}
         </div>
         <div className="grid grid-cols-2 gap-2.5">
           <label className="space-y-1">
-            <span style={{ color: cfg.textMuted }}>发送方 FROM</span>
+            <span style={{ color: cfg.textMuted }}>{t('fromLabel')}</span>
             <select
               value={fromAgent}
               onChange={(e) => setFromAgent(e.target.value)}
               className="w-full px-2 py-1.5 border outline-none"
               style={{ backgroundColor: cfg.rootBg, borderColor: cfg.border, color: cfg.textPrimary }}
             >
-              <option value="user" className={optCls}>@user (人类主管)</option>
+              <option value="user" className={optCls}>{t('humanLead')}</option>
               {agents.map((a) => (
                 <option key={a.id} value={a.id} className={optCls}>@{a.id}</option>
               ))}
             </select>
           </label>
           <label className="space-y-1">
-            <span style={{ color: cfg.textMuted }}>接收方 TO</span>
+            <span style={{ color: cfg.textMuted }}>{t('toLabel')}</span>
             <select
               value={toAgent}
               onChange={(e) => setToAgent(e.target.value)}
               className="w-full px-2 py-1.5 border outline-none"
               style={{ backgroundColor: cfg.rootBg, borderColor: cfg.border, color: cfg.textPrimary }}
             >
-              <option value="*" className={optCls}>@* (全体广播)</option>
+              <option value="*" className={optCls}>{t('broadcastAll')}</option>
               {agents.map((a) => (
                 <option key={a.id} value={a.id} className={optCls}>@{a.id}</option>
               ))}
@@ -239,29 +231,29 @@ export const CommsPanel: React.FC<Props> = ({
 
         <div className="grid grid-cols-2 gap-2.5">
           <label className="space-y-1">
-            <span style={{ color: cfg.textMuted }}>消息类型</span>
+            <span style={{ color: cfg.textMuted }}>{t('kindLabel')}</span>
             <select
               value={kind}
               onChange={(e) => setKind(e.target.value as CommKind)}
               className="w-full px-2 py-1.5 border outline-none"
               style={{ backgroundColor: cfg.rootBg, borderColor: cfg.border, color: cfg.textPrimary }}
             >
-              <option value="handoff" className={optCls}>任务交接 handoff</option>
-              <option value="update" className={optCls}>进度同步 update</option>
-              <option value="question" className={optCls}>协作提问 question</option>
-              <option value="review" className={optCls}>代码评审 review</option>
-              <option value="blocker" className={optCls}>阻塞告警 blocker</option>
+              <option value="handoff" className={optCls}>{commKindLabel('handoff')}</option>
+              <option value="update" className={optCls}>{commKindLabel('update')}</option>
+              <option value="question" className={optCls}>{commKindLabel('question')}</option>
+              <option value="review" className={optCls}>{commKindLabel('review')}</option>
+              <option value="blocker" className={optCls}>{commKindLabel('blocker')}</option>
             </select>
           </label>
           <label className="space-y-1">
-            <span style={{ color: cfg.textMuted }}>关联任务</span>
+            <span style={{ color: cfg.textMuted }}>{t('taskRefLabel')}</span>
             <select
               value={taskId}
               onChange={(e) => setTaskId(e.target.value)}
               className="w-full px-2 py-1.5 border outline-none"
               style={{ backgroundColor: cfg.rootBg, borderColor: cfg.border, color: cfg.textPrimary }}
             >
-              <option value="" className={optCls}>无关联</option>
+              <option value="" className={optCls}>{t('noLink')}</option>
               {tasks.map((t) => (
                 <option key={t.id} value={t.id} className={optCls}>{t.id}</option>
               ))}
@@ -270,12 +262,12 @@ export const CommsPanel: React.FC<Props> = ({
         </div>
 
         <label className="space-y-1 flex-1 flex flex-col">
-          <span style={{ color: cfg.textMuted }}>消息正文 (MARKDOWN)</span>
+          <span style={{ color: cfg.textMuted }}>{t('bodyLabel')}</span>
           <textarea
             value={body}
             onChange={(e) => setBody(e.target.value)}
             rows={7}
-            placeholder="例如：后端 API 已就绪，接口定义见 internal/server/handlers.go，请前端 Agent 接手对接..."
+            placeholder={t('commPlaceholder')}
             className="w-full flex-1 px-2.5 py-2 border outline-none resize-none font-sans-geek"
             style={{ backgroundColor: cfg.rootBg, borderColor: cfg.border, color: cfg.textPrimary }}
           />
@@ -292,7 +284,7 @@ export const CommsPanel: React.FC<Props> = ({
           }}
         >
           <Send className="w-3.5 h-3.5" />
-          {submitting ? '写入中...' : '发送并写入 comms/'}
+          {submitting ? t('writing') : t('sendComm')}
         </button>
       </form>
     </div>

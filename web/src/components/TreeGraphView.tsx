@@ -8,6 +8,7 @@ import {
   GitCommitHorizontal,
   ListTree,
 } from 'lucide-react';
+import { useI18n } from '../i18n';
 import type { AgentConfig, G4Palette, TaskStatus, TreeGraph, TreeNode } from '../types';
 import { G4_PALETTES, getAgentColor, getStatusVisual } from '../utils/format';
 
@@ -32,6 +33,7 @@ const LEVEL_GAP_X = 300;
 const LEAF_GAP_Y = 82;
 
 export const TreeGraphView: React.FC<Props> = ({ tree, agents, palette, onSelectTask }) => {
+  const { t, statusLabel } = useI18n();
   const [mode, setMode] = useState<'svg' | 'outline'>('svg');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const cfg = G4_PALETTES[palette];
@@ -151,7 +153,7 @@ export const TreeGraphView: React.FC<Props> = ({ tree, agents, palette, onSelect
                   borderColor: vis.badgeBorder,
                 }}
               >
-                {node.status_label_zh || node.status}
+                {statusLabel(node.status as TaskStatus)}
               </span>
               {node.assignee && (
                 <span style={{ color: getAgentColor(node.assignee, agents, palette) }}>
@@ -203,7 +205,7 @@ export const TreeGraphView: React.FC<Props> = ({ tree, agents, palette, onSelect
         style={{ backgroundColor: cfg.panelBg, borderColor: cfg.border }}
       >
         <span className="font-semibold" style={{ color: cfg.textPrimary }}>
-          GOAL_TREE // 总目标 → 分目标 → 任务分解树
+          {t('treeHeader')}
         </span>
         <div className="flex items-center gap-1">
           <button
@@ -216,7 +218,7 @@ export const TreeGraphView: React.FC<Props> = ({ tree, agents, palette, onSelect
               fontWeight: mode === 'svg' ? 700 : 400,
             }}
           >
-            <FolderTree className="w-3.5 h-3.5" /> 树形图
+            <FolderTree className="w-3.5 h-3.5" /> {t('treeGraph')}
           </button>
           <button
             onClick={() => setMode('outline')}
@@ -228,7 +230,7 @@ export const TreeGraphView: React.FC<Props> = ({ tree, agents, palette, onSelect
               fontWeight: mode === 'outline' ? 700 : 400,
             }}
           >
-            <ListTree className="w-3.5 h-3.5" /> 大纲树
+            <ListTree className="w-3.5 h-3.5" /> {t('treeOutline')}
           </button>
         </div>
       </div>
@@ -327,7 +329,7 @@ export const TreeGraphView: React.FC<Props> = ({ tree, agents, palette, onSelect
                           borderColor: vis.badgeBorder,
                         }}
                       >
-                        {node.status_label_zh}
+                        {statusLabel(node.status as TaskStatus)}
                       </span>
                     ) : (
                       node.progress && (

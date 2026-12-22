@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Cpu,
   FolderTree,
+  Globe,
   Kanban,
   Layers,
   MessageSquare,
@@ -21,6 +22,7 @@ import { SwimlaneView } from './components/SwimlaneView';
 import { TaskDrawer } from './components/TaskDrawer';
 import { TreeGraphView } from './components/TreeGraphView';
 import { useBoardData } from './hooks/useBoardData';
+import { useI18n, type I18nKey } from './i18n';
 import type {
   G4Palette,
   SwimlaneGroupBy,
@@ -35,15 +37,15 @@ const PALETTE_ORDER: G4Palette[] = ['braun', 'amber', 'titanium', 'light'];
 const NAV_TABS: {
   id: ViewTab;
   code: string;
-  label: string;
+  labelKey: I18nKey;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
-  { id: 'kanban', code: '01', label: '看板', icon: Kanban },
-  { id: 'swimlanes', code: '02', label: '泳道', icon: Layers },
-  { id: 'timeline', code: '03', label: '时间线', icon: Sparkles },
-  { id: 'tree', code: '04', label: '目标树图', icon: FolderTree },
-  { id: 'comms', code: '05', label: '协作消息', icon: MessageSquare },
-  { id: 'agents', code: '06', label: 'AGENT 控制台', icon: Cpu },
+  { id: 'kanban', code: '01', labelKey: 'tabKanban', icon: Kanban },
+  { id: 'swimlanes', code: '02', labelKey: 'tabSwimlanes', icon: Layers },
+  { id: 'timeline', code: '03', labelKey: 'tabTimeline', icon: Sparkles },
+  { id: 'tree', code: '04', labelKey: 'tabTree', icon: FolderTree },
+  { id: 'comms', code: '05', labelKey: 'tabComms', icon: MessageSquare },
+  { id: 'agents', code: '06', labelKey: 'tabAgents', icon: Cpu },
 ];
 
 function getInitialPalette(): G4Palette {
@@ -53,6 +55,7 @@ function getInitialPalette(): G4Palette {
 }
 
 export default function App() {
+  const { lang, setLang, t, paletteLabel } = useI18n();
   const board = useBoardData();
   const [palette, setPalette] = useState<G4Palette>(getInitialPalette);
   const [activeTab, setActiveTab] = useState<ViewTab>('kanban');
@@ -120,7 +123,7 @@ export default function App() {
       await api.assignTask(taskId, agentId, 'user');
       await board.refreshAll();
     } catch (e) {
-      board.pushToast('error', e instanceof Error ? e.message : '分配失败');
+      board.pushToast('error', e instanceof Error ? e.message : lang === 'en' ? 'Assignment failed' : '分配失败');
     }
   };
 
@@ -137,13 +140,13 @@ export default function App() {
       } else {
         await api.updateTask(taskId, {
           status: newStatus,
-          progress_note: `看板拖拽切换状态 -> ${newStatus}`,
+          progress_note: lang === 'en' ? `Kanban drag status -> ${newStatus}` : `看板拖拽切换状态 -> ${newStatus}`,
           actor: 'user',
         });
       }
       await board.refreshAll();
     } catch (e) {
-      board.pushToast('error', e instanceof Error ? e.message : '状态切换失败');
+      board.pushToast('error', e instanceof Error ? e.message : lang === 'en' ? 'Status change failed' : '状态切换失败');
     }
   };
 
@@ -182,14 +185,14 @@ export default function App() {
       }
       await board.refreshAll();
     } catch (e) {
-      board.pushToast('error', e instanceof Error ? e.message : '泳道拖拽失败');
+      board.pushToast('error', e instanceof Error ? e.message : lang === 'en' ? 'Swimlane drop failed' : '泳道拖拽失败');
     }
   };
 
   if (board.loading && !snap) {
     return (
       <div className="h-screen w-screen flex items-center justify-center bg-[#0a0a0c] text-zinc-300 font-mono-geek text-xs">
-        [BOOT] CONNECTING TO PBOARD DAEMON...
+        {t('booting')}
       </div>
     );
   }
@@ -198,12 +201,12 @@ export default function App() {
     return (
       <div className="h-screen w-screen flex flex-col items-center justify-center gap-3 bg-[#0a0a0c] text-rose-400 font-mono-geek text-xs p-6">
         <AlertTriangle className="w-6 h-6" />
-        <div>ERR_BACKEND_UNREACHABLE :: {board.error}</div>
+        <div>{t('backendErr')} :: {board.error}</div>
         <button
           onClick={() => void board.refreshAll()}
           className="px-3 py-1 border border-rose-400 cursor-pointer"
         >
-          RETRY
+          {t('retry')}
         </button>
       </div>
     );
@@ -238,7 +241,7 @@ export default function App() {
                 onClick={() => setShowGoalPanel((v) => !v)}
                 className="font-display-geek text-lg font-bold tracking-tight transition cursor-pointer text-left hover:opacity-85"
                 style={{ color: cfg.textPrimary }}
-                title="点击展开/收起项目总目标"
+                title={t('goalNorthStarTooltip')}
               >
                 {snap.project.title}
               </button>
@@ -251,7 +254,7 @@ export default function App() {
             >
               <div>
                 <div className="text-[9.5px] tracking-wider" style={{ color: cfg.textMuted }}>
-                  PROGRESS
+                  {t('progress')}
                 </div>
                 <div className="text-xl font-bold leading-none mt-0.5" style={{ color: cfg.textPrimary }}>
                   {Math.round(snap.summary.percent)}
@@ -261,7 +264,7 @@ export default function App() {
 
               <div>
                 <div className="text-[9.5px] tracking-wider" style={{ color: cfg.textMuted }}>
-                  TASKS
+                  {t('tasks')}
                 </div>
                 <div className="text-xl font-bold leading-none mt-0.5" style={{ color: cfg.textPrimary }}>
                   <span style={{ color: cfg.successText }}>
@@ -275,7 +278,7 @@ export default function App() {
 
               <div>
                 <div className="text-[9.5px] tracking-wider" style={{ color: cfg.textMuted }}>
-                  GOALS
+                  {t('goals')}
                 </div>
                 <div className="text-xl font-bold leading-none mt-0.5" style={{ color: cfg.textPrimary }}>
                   {String(snap.summary.completed_goals).padStart(2, '0')}
@@ -287,7 +290,7 @@ export default function App() {
 
               <div>
                 <div className="text-[9.5px] tracking-wider" style={{ color: cfg.textMuted }}>
-                  STALLED
+                  {t('stalled')}
                 </div>
                 <div
                   className="text-xl font-bold leading-none mt-0.5"
@@ -301,12 +304,12 @@ export default function App() {
             </div>
           </div>
 
-          {/* Right: 3 Refined G4 Color Palettes + Prompt & Reload */}
+          {/* Right: 4 Color Palettes + Language Toggle + Prompt & Reload */}
           <div className="flex items-center gap-2 flex-wrap font-mono-geek text-xs">
             <div
               className="inline-flex items-center border"
               style={{ borderColor: cfg.borderStrong, backgroundColor: cfg.rootBg }}
-              title="按 [ 或 ] 切换 G4 配色组合"
+              title={t('paletteSwitchTooltip')}
             >
               {PALETTE_ORDER.map((pid) => {
                 const p = G4_PALETTES[pid];
@@ -315,7 +318,7 @@ export default function App() {
                   <button
                     key={pid}
                     onClick={() => setPalette(pid)}
-                    title={p.desc}
+                    title={paletteLabel(pid)}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border-r last:border-r-0 text-[11px] transition cursor-pointer"
                     style={{
                       borderColor: cfg.border,
@@ -328,28 +331,46 @@ export default function App() {
                       className="w-2 h-2 rounded-full"
                       style={{
                         backgroundColor: p.swatch,
+                        border: pid === 'light' ? '1px solid #a1a1aa' : undefined,
                         boxShadow: active ? `0 0 8px ${p.swatch}` : undefined,
                       }}
                     />
-                    {p.label}
+                    {paletteLabel(pid)}
                   </button>
                 );
               })}
             </div>
+
+            {/* Bilingual EN / 中文 Toggle */}
+            <button
+              onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border font-semibold transition cursor-pointer hover:opacity-85 text-[11px]"
+              style={{
+                borderColor: cfg.borderStrong,
+                backgroundColor: cfg.rootBg,
+                color: cfg.textPrimary,
+              }}
+              title={t('langSwitchTooltip')}
+            >
+              <Globe className="w-3.5 h-3.5" style={{ color: cfg.info }} />
+              <span style={{ color: lang === 'en' ? cfg.accentText : cfg.textMuted }}>EN</span>
+              <span style={{ color: cfg.textMuted }}>/</span>
+              <span style={{ color: lang === 'zh' ? cfg.accentText : cfg.textMuted }}>中</span>
+            </button>
 
             <button
               onClick={() => setShowPromptModal(true)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 border font-semibold transition cursor-pointer hover:bg-white/10"
               style={{ borderColor: cfg.borderStrong, color: cfg.textPrimary }}
             >
-              <Terminal className="w-3.5 h-3.5" style={{ color: cfg.accentText }} /> PROMPT
+              <Terminal className="w-3.5 h-3.5" style={{ color: cfg.accentText }} /> {t('promptBtn')}
             </button>
 
             <button
               onClick={() => void api.reload().then(board.refreshAll)}
               className="p-1.5 border transition cursor-pointer hover:bg-white/10"
               style={{ borderColor: cfg.border, color: cfg.textMuted }}
-              title="从磁盘重载 (R)"
+              title={t('reloadTitle')}
             >
               <RefreshCw className="w-3.5 h-3.5" />
             </button>
@@ -378,7 +399,7 @@ export default function App() {
                 >
                   <Icon className="w-3.5 h-3.5" />
                   <span className="opacity-55 text-[10px]">{tab.code}</span>
-                  <span>{tab.label}</span>
+                  <span>{t(tab.labelKey)}</span>
                   {tab.id === 'comms' && snap.comms.length > 0 && (
                     <span
                       className="text-[10px] px-1"
@@ -404,13 +425,13 @@ export default function App() {
                 className={`w-1.5 h-1.5 rounded-full ${board.sseConnected ? 'animate-pulse' : ''}`}
                 style={{ backgroundColor: board.sseConnected ? cfg.success : cfg.danger }}
               />
-              {board.sseConnected ? 'SSE_LIVE' : 'OFFLINE'}
+              {board.sseConnected ? t('sseLive') : t('sseOffline')}
             </span>
             <span>·</span>
             <span className="truncate max-w-[260px]" title={snap.project.resolved_scope}>
               {snap.project.resolved_scope}
             </span>
-            <span className="hidden xl:inline opacity-65">· [1-6]视图 [N]任务 [P]协议 [[]/[]]配色</span>
+            <span className="hidden xl:inline opacity-65">· {t('shortcutHint')}</span>
           </div>
         </div>
       </header>
@@ -423,7 +444,7 @@ export default function App() {
         >
           <div className="flex-1 min-w-0">
             <div className="font-bold mb-1" style={{ color: cfg.accentText }}>
-              // PROJECT_NORTH_STAR ({snap.project.index_file_path})
+              // {t('goalNorthStar')} ({snap.project.index_file_path})
             </div>
             <div
               className="whitespace-pre-wrap font-sans-geek leading-relaxed max-h-36 overflow-y-auto"
@@ -437,7 +458,7 @@ export default function App() {
             className="px-2 py-0.5 border cursor-pointer shrink-0"
             style={{ borderColor: cfg.border, color: cfg.textMuted }}
           >
-            CLOSE
+            {t('close')}
           </button>
         </div>
       )}
@@ -528,7 +549,7 @@ export default function App() {
             await board.refreshAll();
           }}
           onRelease={async (tid) => {
-            await api.releaseTask(tid, 'user', '看板手动释放');
+            await api.releaseTask(tid, 'user', lang === 'en' ? 'Released from board' : '看板手动释放');
             await board.refreshAll();
           }}
           onComplete={async (tid, summary, commits) => {

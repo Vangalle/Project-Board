@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Copy, X, Zap } from 'lucide-react';
 import { api } from '../api';
+import { useI18n } from '../i18n';
 import type { AgentConfig, DispatchRecord, G4Palette, Goal, ValidationIssue } from '../types';
 import { G4_PALETTES, optionClass } from '../utils/format';
 
@@ -21,6 +22,7 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
   onClose,
   onCreated,
 }) => {
+  const { t } = useI18n();
   const [title, setTitle] = useState('');
   const [goalId, setGoalId] = useState(presetGoalId || goals[0]?.id || '');
   const [priority, setPriority] = useState('P1');
@@ -65,7 +67,7 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
   };
 
   return (
-    <ModalFrame title="NEW_TASK // .pboard/tasks/*.md" palette={palette} onClose={onClose}>
+    <ModalFrame title={t('createTaskTitle')} palette={palette} onClose={onClose}>
       <form onSubmit={submit} className="space-y-3 text-xs font-mono-geek">
         {err && (
           <div className="p-2 border" style={{ borderColor: cfg.danger, color: '#fb7185' }}>
@@ -74,13 +76,13 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
         )}
 
         <label className="block space-y-1">
-          <span style={{ color: cfg.textMuted }}>TITLE *</span>
+          <span style={{ color: cfg.textMuted }}>{t('taskTitleLabel')}</span>
           <input
             required
             autoFocus
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="任务标题..."
+            placeholder={t('taskTitlePlaceholder')}
             className="w-full px-2.5 py-2 border outline-none font-sans-geek"
             style={inputStyle}
           />
@@ -130,18 +132,18 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
           <label className="flex items-center gap-2 cursor-pointer pt-1">
             <input type="checkbox" checked={autoClaim} onChange={(e) => setAutoClaim(e.target.checked)} />
             <Zap className="w-3.5 h-3.5" style={{ color: cfg.accentText }} />
-            <span className="font-sans-geek">原子创建并立即认领（直接进入任务中）</span>
+            <span className="font-sans-geek">{t('autoClaimCreate')}</span>
           </label>
         )}
 
         <label className="block space-y-1">
           <span style={{ color: cfg.textMuted }}>BODY (MARKDOWN)</span>
-          <textarea rows={4} value={body} onChange={(e) => setBody(e.target.value)} placeholder="## 任务描述&#10;..." className="w-full px-2.5 py-2 border outline-none font-sans-geek" style={inputStyle} />
+          <textarea rows={4} value={body} onChange={(e) => setBody(e.target.value)} placeholder={t('bodyPlaceholder')} className="w-full px-2.5 py-2 border outline-none font-sans-geek" style={inputStyle} />
         </label>
 
         <div className="flex justify-end gap-2 pt-2">
           <button type="button" onClick={onClose} className="px-3 py-1.5 border cursor-pointer" style={{ borderColor: cfg.border, color: cfg.textMuted }}>
-            CANCEL
+            {t('cancel')}
           </button>
           <button
             type="submit"
@@ -149,7 +151,7 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
             className="px-4 py-1.5 border font-bold cursor-pointer"
             style={{ borderColor: cfg.accent, backgroundColor: cfg.accent, color: cfg.accentContrast }}
           >
-            {saving ? 'WRITING...' : 'COMMIT_TASK'}
+            {saving ? t('writing') : t('commitTask')}
           </button>
         </div>
       </form>
@@ -172,6 +174,7 @@ export const CreateGoalModal: React.FC<CreateGoalModalProps> = ({
   onClose,
   onCreated,
 }) => {
+  const { t } = useI18n();
   const [title, setTitle] = useState('');
   const [branch, setBranch] = useState('main');
   const [era, setEra] = useState('Phase 3');
@@ -216,11 +219,11 @@ export const CreateGoalModal: React.FC<CreateGoalModalProps> = ({
   };
 
   return (
-    <ModalFrame title="NEW_GOAL // TIMELINE NODE" palette={palette} onClose={onClose}>
+    <ModalFrame title={t('createGoalTitle')} palette={palette} onClose={onClose}>
       <form onSubmit={submit} className="space-y-3 text-xs font-mono-geek">
         <label className="block space-y-1">
-          <span style={{ color: cfg.textMuted }}>TITLE *</span>
-          <input required autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="分目标标题..." className="w-full px-2.5 py-2 border outline-none font-sans-geek" style={inputStyle} />
+          <span style={{ color: cfg.textMuted }}>{t('goalTitleLabel')}</span>
+          <input required autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t('goalTitlePlaceholder')} className="w-full px-2.5 py-2 border outline-none font-sans-geek" style={inputStyle} />
         </label>
 
         <div className="grid grid-cols-3 gap-2">
@@ -255,7 +258,7 @@ export const CreateGoalModal: React.FC<CreateGoalModalProps> = ({
 
         {goals.length > 0 && (
           <div className="space-y-1">
-            <span style={{ color: cfg.textMuted }}>INHERITS_FROM (多选形成时间线汇合节点)</span>
+            <span style={{ color: cfg.textMuted }}>{t('inheritsFromHint')}</span>
             <div className="flex flex-wrap gap-1.5">
               {goals.map((g) => {
                 const sel = inheritsFrom.includes(g.id);
@@ -286,7 +289,7 @@ export const CreateGoalModal: React.FC<CreateGoalModalProps> = ({
 
         <div className="flex justify-end gap-2 pt-2">
           <button type="button" onClick={onClose} className="px-3 py-1.5 border cursor-pointer" style={{ borderColor: cfg.border, color: cfg.textMuted }}>
-            CANCEL
+            {t('cancel')}
           </button>
           <button
             type="submit"
@@ -294,7 +297,7 @@ export const CreateGoalModal: React.FC<CreateGoalModalProps> = ({
             className="px-4 py-1.5 border font-bold cursor-pointer"
             style={{ borderColor: cfg.accent, backgroundColor: cfg.accent, color: cfg.accentContrast }}
           >
-            {saving ? 'WRITING...' : 'COMMIT_GOAL'}
+            {saving ? t('writing') : t('commitGoal')}
           </button>
         </div>
       </form>
@@ -315,6 +318,7 @@ export const PromptInspectModal: React.FC<PromptModalProps> = ({
   palette,
   onClose,
 }) => {
+  const { lang, t } = useI18n();
   const [tab, setTab] = useState<'prompt' | 'snippet' | 'validate' | 'dispatches'>('prompt');
   const [promptData, setPromptData] = useState<{
     protocol_prompt: string;
@@ -374,7 +378,7 @@ export const PromptInspectModal: React.FC<PromptModalProps> = ({
               style={{ borderColor: cfg.accent, color: cfg.accentContrast, backgroundColor: cfg.accent }}
             >
               {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              {copied ? 'COPIED' : 'COPY'}
+              {copied ? t('copied') : t('copy')}
             </button>
           )}
         </div>
@@ -440,7 +444,7 @@ export const PromptInspectModal: React.FC<PromptModalProps> = ({
                     </div>
                   </div>
                   <span style={{ color: cfg.textMuted }}>
-                    {new Date(d.triggered_at).toLocaleTimeString('zh-CN')}
+                    {new Date(d.triggered_at).toLocaleTimeString(lang === 'en' ? 'en-US' : 'zh-CN')}
                   </span>
                 </div>
               ))

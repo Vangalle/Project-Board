@@ -9,6 +9,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { useI18n, type I18nKey } from '../i18n';
 import type { AgentConfig, G4Palette, TimelineGraph, TimelineNode } from '../types';
 import { G4_PALETTES, getAgentColor, getStatusVisual } from '../utils/format';
 
@@ -28,11 +29,11 @@ const CARD_W = 258;
 const CARD_H = 166;
 const STEM_LEN = 38;
 
-const ROLE_LABELS: Record<TimelineNode['topology_role'], string> = {
-  origin: '起点',
-  continuation: '主线',
-  fork: '分支',
-  merge: '汇合',
+const ROLE_KEYS: Record<TimelineNode['topology_role'], I18nKey> = {
+  origin: 'role_origin',
+  continuation: 'role_continuation',
+  fork: 'role_fork',
+  merge: 'role_merge',
 };
 
 export const MarvelTimelineView: React.FC<Props> = ({
@@ -42,6 +43,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
   onSelectTask,
   onCreateGoal,
 }) => {
+  const { t } = useI18n();
   const cfg = G4_PALETTES[palette];
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -166,7 +168,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
       >
         <div className="flex items-center gap-3 flex-wrap">
           <span className="font-semibold tracking-wide" style={{ color: cfg.textPrimary }}>
-            TIMELINE // 分目标演化与分支时间线
+            {t('timelineHeader')}
           </span>
           <div className="flex items-center gap-1.5 flex-wrap">
             {timeline.branches.map((b) => {
@@ -201,7 +203,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
             <button
               onClick={() => setZoom((z) => Math.max(0.65, Number((z - 0.1).toFixed(2))))}
               className="p-1.5 hover:bg-white/10 cursor-pointer"
-              title="缩小"
+              title={t('zoomOut')}
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
@@ -209,14 +211,14 @@ export const MarvelTimelineView: React.FC<Props> = ({
               onClick={() => setZoom(1)}
               className="px-2 py-1 text-[11px] border-x hover:bg-white/10 cursor-pointer"
               style={{ borderColor: cfg.border, color: cfg.textSecondary }}
-              title="重置缩放"
+              title={t('resetZoom')}
             >
               {Math.round(zoom * 100)}%
             </button>
             <button
               onClick={() => setZoom((z) => Math.min(1.4, Number((z + 0.1).toFixed(2))))}
               className="p-1.5 hover:bg-white/10 cursor-pointer"
-              title="放大"
+              title={t('zoomIn')}
             >
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
@@ -224,7 +226,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
               onClick={() => setZoom(1)}
               className="p-1.5 border-l hover:bg-white/10 cursor-pointer"
               style={{ borderColor: cfg.border }}
-              title="适配画布"
+              title={t('fitCanvas')}
             >
               <Maximize2 className="w-3.5 h-3.5" />
             </button>
@@ -239,7 +241,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
               borderColor: cfg.accent,
             }}
           >
-            <Plus className="w-3.5 h-3.5" /> 新建分叉目标
+            <Plus className="w-3.5 h-3.5" /> {t('newForkGoal')}
           </button>
         </div>
       </div>
@@ -317,7 +319,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
                     {br.name}
                   </div>
                   <div className="text-[10px]" style={{ color: cfg.textMuted }}>
-                    {br.is_main ? '主时间线' : '并行分支'}
+                    {br.is_main ? t('mainTrack') : t('branchTrack')}
                   </div>
                 </div>
               </div>
@@ -554,10 +556,10 @@ export const MarvelTimelineView: React.FC<Props> = ({
               }}
             >
               <div className="text-xs font-bold" style={{ color: cfg.textPrimary }}>
-                当前尚无分目标节点
+                {t('noGoalsTitle')}
               </div>
               <div className="text-[11px] font-sans-geek">
-                创建分目标并设置前置继承关系，即可自动绘制分支与汇合时间线
+                {t('noGoalsDesc')}
               </div>
               <button
                 onClick={onCreateGoal}
@@ -568,7 +570,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
                   borderColor: cfg.accent,
                 }}
               >
-                <Plus className="w-3.5 h-3.5" /> 创建第一个分目标
+                <Plus className="w-3.5 h-3.5" /> {t('createFirstGoal')}
               </button>
             </div>
           )}
@@ -624,7 +626,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
                     >
                       {node.topology_role === 'fork' && <GitBranch className="w-2.5 h-2.5" />}
                       {node.topology_role === 'merge' && <GitMerge className="w-2.5 h-2.5" />}
-                      {ROLE_LABELS[node.topology_role]}
+                      {t(ROLE_KEYS[node.topology_role])}
                     </span>
                   </div>
                   <span
@@ -650,7 +652,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
                 <div className="flex-1 overflow-y-auto px-2 py-1 space-y-0.5">
                   {(!node.tasks || node.tasks.length === 0) ? (
                     <div className="text-[10.5px] px-1" style={{ color: cfg.textMuted }}>
-                      暂无子任务
+                      {t('noSubTasks')}
                     </div>
                   ) : (
                     node.tasks.map((t) => {

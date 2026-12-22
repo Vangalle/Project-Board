@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, FileCode2, GitCommitHorizontal, Terminal, Zap } from 'lucide-react';
+import { useI18n } from '../i18n';
 import type { AgentConfig, G4Palette, Task } from '../types';
 import {
   formatRelativeTime,
@@ -30,6 +31,7 @@ export const TaskCard: React.FC<Props> = ({
   onQuickAssign,
   onDragStart,
 }) => {
+  const { lang, t, statusLabel } = useI18n();
   const cfg = G4_PALETTES[palette];
   const vis = getStatusVisual(task.effective_status, palette);
   const pr = priorityStyle(task.priority, palette);
@@ -84,7 +86,11 @@ export const TaskCard: React.FC<Props> = ({
                 borderColor: `${cfg.danger}88`,
                 backgroundColor: `${cfg.danger}1a`,
               }}
-              title={`任务中超过 3 天未推进 (${Math.round(task.stalled_hours || 0)}h)`}
+              title={
+                lang === 'en'
+                  ? `In progress idle > 3 days (${Math.round(task.stalled_hours || 0)}h)`
+                  : `任务中超过 3 天未推进 (${Math.round(task.stalled_hours || 0)}h)`
+              }
             >
               <AlertTriangle className="w-2.5 h-2.5" />
               {Math.round((task.stalled_hours || 0) / 24)}D
@@ -121,7 +127,7 @@ export const TaskCard: React.FC<Props> = ({
             borderColor: vis.badgeBorder,
           }}
         >
-          {task.status_label_zh}
+          {statusLabel(task.effective_status)}
         </span>
 
         {task.claimed_by && task.effective_status === 'in_progress' && (
@@ -134,7 +140,7 @@ export const TaskCard: React.FC<Props> = ({
             }}
           >
             <Zap className="w-2.5 h-2.5" />
-            {task.claim_source === 'self' ? '自主认领' : '已认领'}
+            {task.claim_source === 'self' ? t('selfClaimed') : t('claimed')}
           </span>
         )}
 
@@ -146,7 +152,7 @@ export const TaskCard: React.FC<Props> = ({
               color: cfg.textMuted,
               backgroundColor: cfg.panelBgAlt,
             }}
-            title={`分配者: @${task.assigned_by}`}
+            title={lang === 'en' ? `Assigned by @${task.assigned_by}` : `分配者: @${task.assigned_by}`}
           >
             by @{task.assigned_by}
           </span>
@@ -202,12 +208,12 @@ export const TaskCard: React.FC<Props> = ({
           <select
             value={task.assignee || ''}
             onChange={(e) => onQuickAssign(task.id, e.target.value)}
-            title="指派 Agent（写入 comms/ 并触发自动认领）"
+            title={t('assignTip')}
             className="bg-transparent outline-none cursor-pointer truncate max-w-[126px] font-medium"
             style={{ color: agentCol }}
           >
             <option value="" className={optionClass(palette)}>
-              @unassigned
+              {t('unassignedOption')}
             </option>
             {agents.map((a) => (
               <option key={a.id} value={a.id} className={optionClass(palette)}>
