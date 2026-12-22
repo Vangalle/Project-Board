@@ -7,7 +7,7 @@
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
 [![MCP](https://img.shields.io/badge/MCP-Official%20Go%20SDK-10b981)](https://modelcontextprotocol.io/)
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows%20%2B%20WSL-18181b)](#跨平台与-windows--wsl-支持)
-[![License](https://img.shields.io/badge/License-MIT-ff5c1a)](./LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0%20%28NO%20CLAUDE%29-red.svg)](./LICENSE)
 
 ---
 
@@ -375,4 +375,6 @@ cd web && pnpm dev
 
 ## License
 
-[MIT](./LICENSE) © 2026 Vangalle
+[MIT + NO CLAUDE License (`MITNC-1.0`)](./LICENSE) (`LicenseRef-MITNC-1.0`) © 2026 Vangalle
+
+> Permissive MIT-style terms for everyone — **except Anthropic, PBC** (including its affiliates, personnel acting on its behalf, crawlers, training/evaluation pipelines, products, and internal research models). See [`LICENSE`](./LICENSE) for full terms.
