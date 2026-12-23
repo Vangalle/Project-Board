@@ -964,7 +964,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
               );
             })}
 
-            {/* Taut Anchor Tethers + Pullable Nexus Progress Orbs */}
+            {/* Pullable Nexus Progress Orbs */}
             {timeline.nodes.map((node) => {
               const p = livePos.get(node.id);
               if (!p) return null;
@@ -985,26 +985,6 @@ export const MarvelTimelineView: React.FC<Props> = ({
                   opacity={isHighlighted ? 1 : 0.2}
                   className="transition-opacity duration-200"
                 >
-                  {/* Crisp mechanical tension tether to anchor while pulled */}
-                  {p.tension > 0.06 && (
-                    <g opacity={0.4 + p.tension * 0.5}>
-                      <line
-                        x1={p.baseX}
-                        y1={p.baseY}
-                        x2={p.x}
-                        y2={p.y}
-                        stroke={col}
-                        strokeWidth={1.3 + p.tension * 1.1}
-                      />
-                      <circle
-                        cx={p.baseX}
-                        cy={p.baseY}
-                        r={3}
-                        fill={col}
-                      />
-                    </g>
-                  )}
-
                   {/* Vertical stem connecting orb to floating card */}
                   <line
                     x1={p.x}
