@@ -7,7 +7,6 @@ import {
   GripHorizontal,
   Maximize2,
   Plus,
-  RotateCcw,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -32,24 +31,30 @@ interface RippleBurst {
   color: string;
 }
 
-interface NodeOffset {
+interface SpringBody {
   dx: number;
   dy: number;
+  vx: number;
+  vy: number;
 }
 
 const STEP_GAP = 340;
 const PAD_LEFT = 210;
-const LANE_BAND = 212; // Uniform collision-free vertical spacing between parallel branches
+const LANE_BAND = 212;
 const CARD_W = 248;
 const CARD_H = 148;
 const STEM_LEN = 26;
 
-// Soft rubber-band elastic limits for gentle node dragging
-const MAX_NUDGE_X = 140;
-const MAX_NUDGE_Y = 110;
+// Steel-cable tension physics constants (high stiffness, taut metallic recoil, coupled neighbors)
+const MAX_PULL_X = 96;
+const MAX_PULL_Y = 78;
+const K_ANCHOR = 460; // Taut steel anchor spring stiffness
+const K_COUPLE = 62;  // Cable tension transmitted to directly connected neighbor nodes
+const DAMPING = 13.8; // Crisp underdamped metallic twang (~2.5 taut rebounds, settles in ~0.55s)
 
-function rubberBand(raw: number, limit: number): number {
-  return Math.tanh(raw / limit) * limit;
+function steelPullCurve(raw: number, limit: number): number {
+  // Progressive resistance like stretching a taut steel wire
+  return Math.tanh(raw / (limit * 1.15)) * limit;
 }
 
 const ROLE_KEYS: Record<TimelineNode['topology_role'], I18nKey> = {
@@ -74,10 +79,16 @@ export const MarvelTimelineView: React.FC<Props> = ({
   const [focusedBranch, setFocusedBranch] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [ripples, setRipples] = useState<RippleBurst[]>([]);
-  const [nodeOffsets, setNodeOffsets] = useState<Record<string, NodeOffset>>({});
   const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
+  // Render snapshot of spring physics positions (only updates while dragging or vibrating -> 0% idle CPU)
+  const [springState, setSpringState] = useState<Record<string, SpringBody>>({});
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const bodiesRef = useRef<Map<string, SpringBody>>(new Map());
+  const simRafRef = useRef<number | null>(null);
+  const lastFrameRef = useRef<number>(0);
+  const suppressClickRef = useRef<boolean>(false);
+
   const panState = useRef<{
     active: boolean;
     moved: boolean;
@@ -94,16 +105,14 @@ export const MarvelTimelineView: React.FC<Props> = ({
     scrollTop: 0,
   });
 
-  const nodeDragRef = useRef<{
+  const dragTargetRef = useRef<{
     nodeId: string;
     startClientX: number;
     startClientY: number;
-    baseDx: number;
-    baseDy: number;
+    targetDx: number;
+    targetDy: number;
     moved: boolean;
   } | null>(null);
-  const rafRef = useRef<number | null>(null);
-  const pendingDragPos = useRef<{ nodeId: string; dx: number; dy: number } | null>(null);
 
   const branchColorMap = useMemo(() => {
     const m = new Map<string, string>();
@@ -113,14 +122,25 @@ export const MarvelTimelineView: React.FC<Props> = ({
     return m;
   }, [timeline.branches, cfg.timelineColors]);
 
-  // Symmetric multiverse track layout (canonical anchor positions)
+  // Adjacency list for transmitting real steel-cable tension to connected neighbors
+  const adjacency = useMemo(() => {
+    const adj = new Map<string, string[]>();
+    for (const n of timeline.nodes) adj.set(n.id, []);
+    for (const e of timeline.edges) {
+      adj.get(e.from_goal_id)?.push(e.to_goal_id);
+      adj.get(e.to_goal_id)?.push(e.from_goal_id);
+    }
+    return adj;
+  }, [timeline.nodes, timeline.edges]);
+
+  // Canonical layout coordinates
   const layout = useMemo(() => {
     const pos = new Map<string, { x: number; y: number; cardAbove: boolean }>();
     const slotUsed = new Map<string, number>();
 
     const maxLane = Math.max(...timeline.branches.map((b) => b.lane_index), 0);
-    const upperTiers = Math.ceil(maxLane / 2); // lanes 1, 3, 5...
-    const lowerTiers = Math.floor(maxLane / 2); // lanes 2, 4, 6...
+    const upperTiers = Math.ceil(maxLane / 2);
+    const lowerTiers = Math.floor(maxLane / 2);
     const topPad = 48 + CARD_H + STEM_LEN + 18;
     const mainY = topPad + upperTiers * LANE_BAND;
 
@@ -134,7 +154,6 @@ export const MarvelTimelineView: React.FC<Props> = ({
       return mainY + tier * LANE_BAND;
     };
 
-    // Track which steps already have an upper-tier-1 (lane 1) node so main cards never collide
     const lane1Steps = new Set<number>();
     for (const n of timeline.nodes) {
       if (n.lane_index === 1) lane1Steps.add(n.step);
@@ -169,29 +188,148 @@ export const MarvelTimelineView: React.FC<Props> = ({
     };
   }, [timeline]);
 
-  // Live effective positions = canonical anchor + gentle drag offset
+  // Keep spring bodies initialized for current nodes
+  useEffect(() => {
+    const map = bodiesRef.current;
+    const valid = new Set(timeline.nodes.map((n) => n.id));
+    for (const id of Array.from(map.keys())) {
+      if (!valid.has(id)) map.delete(id);
+    }
+    for (const n of timeline.nodes) {
+      if (!map.has(n.id)) {
+        map.set(n.id, { dx: 0, dy: 0, vx: 0, vy: 0 });
+      }
+    }
+  }, [timeline.nodes]);
+
+  // Coupled steel-cable spring physics solver (auto-stops when settled -> 0% idle CPU)
+  const ensureSimRunning = useCallback(() => {
+    if (simRafRef.current !== null) return;
+    lastFrameRef.current = performance.now();
+
+    const stepLoop = (now: number) => {
+      const rawDt = Math.min(0.032, Math.max(0.001, (now - lastFrameRef.current) / 1000));
+      lastFrameRef.current = now;
+
+      const bodies = bodiesRef.current;
+      const dragged = dragTargetRef.current;
+      const subSteps = 2;
+      const dt = rawDt / subSteps;
+
+      for (let s = 0; s < subSteps; s++) {
+        // Compute accelerations from anchor spring + cable coupling to neighbors
+        const forces = new Map<string, { ax: number; ay: number }>();
+
+        bodies.forEach((b, id) => {
+          if (dragged && dragged.nodeId === id && dragged.moved) {
+            return;
+          }
+          let fx = -K_ANCHOR * b.dx - DAMPING * b.vx;
+          let fy = -K_ANCHOR * b.dy - DAMPING * b.vy;
+
+          const neighbors = adjacency.get(id) || [];
+          for (const nid of neighbors) {
+            const nb = bodies.get(nid);
+            if (!nb) continue;
+            fx += K_COUPLE * (nb.dx - b.dx);
+            fy += K_COUPLE * (nb.dy - b.dy);
+          }
+          forces.set(id, { ax: fx, ay: fy });
+        });
+
+        // Integrate velocities & positions (semi-implicit Euler — rock-solid for stiff steel springs)
+        bodies.forEach((b, id) => {
+          if (dragged && dragged.nodeId === id && dragged.moved) {
+            // Pull tautly toward cursor target with tight tracking so release carries crisp momentum
+            const prevDx = b.dx;
+            const prevDy = b.dy;
+            const alpha = Math.min(1, dt * 36);
+            b.dx += (dragged.targetDx - b.dx) * alpha;
+            b.dy += (dragged.targetDy - b.dy) * alpha;
+            b.vx = (b.dx - prevDx) / dt;
+            b.vy = (b.dy - prevDy) / dt;
+            return;
+          }
+          const f = forces.get(id);
+          if (!f) return;
+          b.vx += f.ax * dt;
+          b.vy += f.ay * dt;
+          b.dx += b.vx * dt;
+          b.dy += b.vy * dt;
+        });
+      }
+
+      // Check if everything has settled back to rest
+      let maxEnergy = 0;
+      const nextSnap: Record<string, SpringBody> = {};
+      bodies.forEach((b, id) => {
+        const energy = Math.abs(b.dx) + Math.abs(b.dy) + (Math.abs(b.vx) + Math.abs(b.vy)) * 0.03;
+        if (energy > maxEnergy) maxEnergy = energy;
+        if (Math.abs(b.dx) > 0.04 || Math.abs(b.dy) > 0.04 || Math.abs(b.vx) > 0.4 || Math.abs(b.vy) > 0.4) {
+          nextSnap[id] = { dx: b.dx, dy: b.dy, vx: b.vx, vy: b.vy };
+        }
+      });
+
+      if (!dragged && maxEnergy < 0.08) {
+        bodies.forEach((b) => {
+          b.dx = 0;
+          b.dy = 0;
+          b.vx = 0;
+          b.vy = 0;
+        });
+        setSpringState({});
+        simRafRef.current = null;
+        return;
+      }
+
+      setSpringState(nextSnap);
+      simRafRef.current = window.requestAnimationFrame(stepLoop);
+    };
+
+    simRafRef.current = window.requestAnimationFrame(stepLoop);
+  }, [adjacency]);
+
+  useEffect(() => {
+    return () => {
+      if (simRafRef.current !== null) {
+        window.cancelAnimationFrame(simRafRef.current);
+        simRafRef.current = null;
+      }
+    };
+  }, []);
+
+  // Effective live coordinates + tension magnitude [0..1]
   const livePos = useMemo(() => {
-    const m = new Map<string, { x: number; y: number; baseX: number; baseY: number; cardAbove: boolean; nudged: boolean }>();
+    const m = new Map<
+      string,
+      {
+        x: number;
+        y: number;
+        baseX: number;
+        baseY: number;
+        cardAbove: boolean;
+        tension: number;
+        speed: number;
+      }
+    >();
     layout.pos.forEach((p, id) => {
-      const off = nodeOffsets[id];
-      const dx = off?.dx || 0;
-      const dy = off?.dy || 0;
+      const b = springState[id];
+      const dx = b?.dx || 0;
+      const dy = b?.dy || 0;
+      const dist = Math.hypot(dx, dy);
+      const speed = b ? Math.hypot(b.vx, b.vy) : 0;
       m.set(id, {
         x: p.x + dx,
         y: p.y + dy,
         baseX: p.x,
         baseY: p.y,
         cardAbove: p.cardAbove,
-        nudged: Math.abs(dx) > 1 || Math.abs(dy) > 1,
+        tension: Math.min(1, dist / 65),
+        speed,
       });
     });
     return m;
-  }, [layout.pos, nodeOffsets]);
-
-  const hasAnyOffset = useMemo(
-    () => Object.values(nodeOffsets).some((o) => Math.abs(o.dx) > 1 || Math.abs(o.dy) > 1),
-    [nodeOffsets]
-  );
+  }, [layout.pos, springState]);
 
   const spawnRipple = useCallback((x: number, y: number, color: string) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -218,46 +356,50 @@ export const MarvelTimelineView: React.FC<Props> = ({
     return () => window.cancelAnimationFrame(id);
   }, [fitToCanvas, timeline.nodes.length, timeline.branches.length]);
 
-  // Global window pointer listeners while dragging a node (smooth 60fps via rAF)
+  // Window pointer tracking while pulling a steel-tension node
   useEffect(() => {
     if (!draggingNodeId) return;
 
     const onWindowMove = (e: MouseEvent) => {
-      const st = nodeDragRef.current;
-      if (!st) return;
-      const rawScreenDx = e.clientX - st.startClientX;
-      const rawScreenDy = e.clientY - st.startClientY;
-      if (!st.moved && Math.abs(rawScreenDx) < 4 && Math.abs(rawScreenDy) < 4) {
-        return;
-      }
-      st.moved = true;
-      const dx = rubberBand(st.baseDx + rawScreenDx / zoom, MAX_NUDGE_X);
-      const dy = rubberBand(st.baseDy + rawScreenDy / zoom, MAX_NUDGE_Y);
-      pendingDragPos.current = { nodeId: st.nodeId, dx, dy };
-
-      if (rafRef.current === null) {
-        rafRef.current = window.requestAnimationFrame(() => {
-          rafRef.current = null;
-          const next = pendingDragPos.current;
-          if (!next) return;
-          setNodeOffsets((prev) => ({
-            ...prev,
-            [next.nodeId]: { dx: next.dx, dy: next.dy },
-          }));
-        });
-      }
+      const dtgt = dragTargetRef.current;
+      if (!dtgt) return;
+      const rawX = e.clientX - dtgt.startClientX;
+      const rawY = e.clientY - dtgt.startClientY;
+      if (!dtgt.moved && Math.abs(rawX) < 4 && Math.abs(rawY) < 4) return;
+      dtgt.moved = true;
+      dtgt.targetDx = steelPullCurve(rawX / zoom, MAX_PULL_X);
+      dtgt.targetDy = steelPullCurve(rawY / zoom, MAX_PULL_Y);
+      ensureSimRunning();
     };
 
     const onWindowUp = () => {
-      if (rafRef.current !== null) {
-        window.cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
+      const dtgt = dragTargetRef.current;
+      const wasMoved = Boolean(dtgt?.moved);
+      const releasedId = dtgt?.nodeId;
+      // Release the cable -> spring physics snaps it back with taut steel-cable recoil!
+      dragTargetRef.current = null;
       setDraggingNodeId(null);
-      // Clear ref on next tick so click handler on the node can check `moved`
-      window.setTimeout(() => {
-        nodeDragRef.current = null;
-      }, 0);
+      if (wasMoved) {
+        suppressClickRef.current = true;
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 0);
+      }
+
+      if (wasMoved && releasedId) {
+        const b = bodiesRef.current.get(releasedId);
+        const anchor = layout.pos.get(releasedId);
+        const node = timeline.nodes.find((n) => n.id === releasedId);
+        if (b && anchor && node) {
+          // Give a tiny extra metallic snap-back impulse proportional to pull displacement
+          b.vx = -b.dx * 1.6;
+          b.vy = -b.dy * 1.6;
+          if (Math.hypot(b.dx, b.dy) > 16) {
+            spawnRipple(anchor.x, anchor.y, branchColorMap.get(node.branch) || cfg.accent);
+          }
+        }
+        ensureSimRunning();
+      }
     };
 
     window.addEventListener('mousemove', onWindowMove);
@@ -265,43 +407,27 @@ export const MarvelTimelineView: React.FC<Props> = ({
     return () => {
       window.removeEventListener('mousemove', onWindowMove);
       window.removeEventListener('mouseup', onWindowUp);
-      if (rafRef.current !== null) {
-        window.cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
     };
-  }, [draggingNodeId, zoom]);
+  }, [draggingNodeId, zoom, ensureSimRunning, layout.pos, timeline.nodes, branchColorMap, cfg.accent, spawnRipple]);
 
   const startNodeDrag = (e: React.MouseEvent, nodeId: string) => {
     if (e.button !== 0) return;
-    // Do not hijack clicks on buttons or scrollable task items
     if ((e.target as Element | null)?.closest?.('button, [data-no-drag="true"]')) return;
     e.stopPropagation();
-    const cur = nodeOffsets[nodeId] || { dx: 0, dy: 0 };
-    nodeDragRef.current = {
+    const cur = bodiesRef.current.get(nodeId) || { dx: 0, dy: 0, vx: 0, vy: 0 };
+    dragTargetRef.current = {
       nodeId,
       startClientX: e.clientX,
       startClientY: e.clientY,
-      baseDx: cur.dx,
-      baseDy: cur.dy,
+      targetDx: cur.dx,
+      targetDy: cur.dy,
       moved: false,
     };
     setDraggingNodeId(nodeId);
     setHoveredId(nodeId);
   };
 
-  const resetSingleNode = (nodeId: string) => {
-    setNodeOffsets((prev) => {
-      if (!prev[nodeId]) return prev;
-      const next = { ...prev };
-      delete next[nodeId];
-      return next;
-    });
-  };
-
-  const resetAllNodes = () => setNodeOffsets({});
-
-  // Compute full upstream + downstream connected lineage when hovering/dragging a goal (or spotlighting a branch)
+  // Compute full upstream + downstream connected lineage when hovering/pulling a goal
   const activeFocusId = draggingNodeId || hoveredId;
   const lineageSet = useMemo(() => {
     if (activeFocusId) {
@@ -428,7 +554,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
 
   return (
     <div className="flex flex-col h-full font-mono-geek">
-      {/* Header Legend + Reset Layout + Zoom Controls */}
+      {/* Header Legend + Zoom Controls */}
       <div
         className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b text-xs"
         style={{ backgroundColor: cfg.panelBg, borderColor: cfg.border }}
@@ -456,10 +582,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
                     opacity: isDimmed ? 0.45 : 1,
                   }}
                 >
-                  <span
-                    className="w-2 h-2 rounded-full"
-                    style={{ backgroundColor: col }}
-                  />
+                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: col }} />
                   {b.name}
                   {b.is_main && <span className="opacity-70 text-[10px]">MAIN</span>}
                 </button>
@@ -472,21 +595,6 @@ export const MarvelTimelineView: React.FC<Props> = ({
           <span className="hidden xl:inline text-[10.5px]" style={{ color: cfg.textMuted }}>
             {t('timelineDragHint')}
           </span>
-
-          {hasAnyOffset && (
-            <button
-              type="button"
-              onClick={resetAllNodes}
-              className="inline-flex items-center gap-1 px-2 py-1.5 border text-[11px] font-semibold cursor-pointer hover:bg-white/10"
-              style={{
-                borderColor: cfg.accent,
-                backgroundColor: cfg.accentSoft,
-                color: cfg.accentText,
-              }}
-            >
-              <RotateCcw className="w-3 h-3" /> {t('timelineResetNodes')}
-            </button>
-          )}
 
           <div
             className="inline-flex items-center border"
@@ -594,7 +702,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
             );
           })}
 
-          {/* Left Strand Labels anchored on each flowing track */}
+          {/* Left Strand Labels */}
           {timeline.branches.map((br) => {
             const trackY = layout.getLaneY(br.lane_index);
             const col = branchColorMap.get(br.name) || cfg.accent;
@@ -613,10 +721,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
                   opacity: isDimmed ? 0.35 : 1,
                 }}
               >
-                <span
-                  className="w-2.5 h-2.5 rounded-full shrink-0"
-                  style={{ backgroundColor: col }}
-                />
+                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: col }} />
                 <div className="min-w-0">
                   <div className="text-xs font-bold truncate" style={{ color: col }}>
                     {br.name}
@@ -629,7 +734,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
             );
           })}
 
-          {/* 60FPS HARDWARE-FRIENDLY SACRED TIMELINE SVG LAYER (zero feGaussianBlur filters!) */}
+          {/* 60FPS STEEL-TENSION SACRED TIMELINE SVG LAYER */}
           <svg
             width={layout.width}
             height={layout.height}
@@ -665,7 +770,6 @@ export const MarvelTimelineView: React.FC<Props> = ({
                     />
                   );
                 })}
-              {/* Lightweight layered aura instead of expensive Gaussian blur */}
               <line
                 x1={PAD_LEFT - 70}
                 y1={layout.mainY}
@@ -699,18 +803,26 @@ export const MarvelTimelineView: React.FC<Props> = ({
               />
             </g>
 
-            {/* Live Elastic S-Curve Edges — bend smoothly in real time as you drag any node! */}
+            {/* Steel-Tension S-Curve Cables (tighten under strain + braided filament twangs with recoil!) */}
             {timeline.edges.map((edge) => {
               const from = livePos.get(edge.from_goal_id);
               const to = livePos.get(edge.to_goal_id);
               if (!from || !to) return null;
 
+              // Tension on this cable from either endpoint being pulled or oscillating
+              const edgeTension = Math.max(from.tension, to.tension);
+              const edgeVibration = Math.min(10, (from.speed + to.speed) * 0.012);
+
+              // As tension increases, control handle factor pulls tighter (0.54 -> 0.34), making the curve feel like a taut steel cable!
+              const handleFactor = 0.54 - edgeTension * 0.2;
               const dx = Math.max(Math.abs(to.x - from.x), 90);
-              const cp1x = from.x + dx * 0.54;
-              const cp2x = to.x - dx * 0.54;
+              const cp1x = from.x + dx * handleFactor;
+              const cp2x = to.x - dx * handleFactor;
               const mainPath = `M ${from.x} ${from.y} C ${cp1x} ${from.y}, ${cp2x} ${to.y}, ${to.x} ${to.y}`;
 
-              const braidOffset = edge.from_lane === edge.to_lane ? 5 : 7;
+              // Companion braided filament vibrates out-of-phase during metallic recoil
+              const baseBraid = edge.from_lane === edge.to_lane ? 5 : 7;
+              const braidOffset = baseBraid + edgeVibration;
               const braidPath = `M ${from.x} ${from.y} C ${cp1x} ${from.y + braidOffset}, ${cp2x} ${to.y - braidOffset}, ${to.x} ${to.y}`;
 
               const strokeColor =
@@ -726,8 +838,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
                   lineageSet.has(edge.to_goal_id)
               );
               const isHighlighted = !lineageSet || isLineageActive;
-              const isConnectedToDrag =
-                draggingNodeId === edge.from_goal_id || draggingNodeId === edge.to_goal_id;
+              const isStrained = edgeTension > 0.05;
 
               return (
                 <g
@@ -735,50 +846,48 @@ export const MarvelTimelineView: React.FC<Props> = ({
                   opacity={isHighlighted ? 1 : 0.16}
                   className="transition-opacity duration-200"
                 >
-                  {/* Soft vector underlay aura (fast, zero blur!) */}
+                  {/* Strain aura intensifies smoothly as steel cable tightens */}
                   <path
                     d={mainPath}
                     fill="none"
                     stroke={strokeColor}
-                    strokeWidth={isConnectedToDrag || isLineageActive ? 12 : 9}
-                    strokeOpacity={isConnectedToDrag || isLineageActive ? 0.18 : 0.1}
+                    strokeWidth={9 + edgeTension * 6}
+                    strokeOpacity={0.1 + edgeTension * 0.18 + (isLineageActive ? 0.06 : 0)}
                     strokeLinecap="round"
                   />
-                  {/* Organic companion whisper filament */}
+                  {/* Braided steel companion filament */}
                   <path
                     d={braidPath}
                     fill="none"
                     stroke={strokeColor}
-                    strokeWidth={isConnectedToDrag ? 1.5 : 1.1}
-                    strokeOpacity={isConnectedToDrag ? 0.55 : 0.34}
+                    strokeWidth={isStrained ? 1.4 : 1.1}
+                    strokeOpacity={0.34 + edgeTension * 0.35}
                   />
-                  {/* Primary silky vector strand */}
+                  {/* Primary taut steel cable */}
                   <path
                     d={mainPath}
                     fill="none"
                     stroke={strokeColor}
                     strokeWidth={
-                      isConnectedToDrag || isLineageActive
-                        ? edge.edge_type === 'mainline'
-                          ? 4
-                          : 3.4
-                        : edge.edge_type === 'mainline'
-                        ? 3.2
-                        : 2.6
+                      (edge.edge_type === 'mainline' ? 3.2 : 2.6) +
+                      edgeTension * 1.1 +
+                      (isLineageActive ? 0.5 : 0)
                     }
                     strokeLinecap="round"
                   />
-                  {/* Animated flowing light pulse gliding along the strand */}
+                  {/* Flowing light pulse along cable */}
                   <path
                     d={mainPath}
                     fill="none"
                     stroke={cfg.isLight ? cfg.rootBg : '#ffffff'}
-                    strokeWidth={isLineageActive ? 1.9 : 1.5}
-                    strokeOpacity={isLineageActive ? 0.85 : cfg.isLight ? 0.72 : 0.58}
+                    strokeWidth={isStrained || isLineageActive ? 1.9 : 1.5}
+                    strokeOpacity={
+                      isStrained ? 0.92 : isLineageActive ? 0.82 : cfg.isLight ? 0.72 : 0.58
+                    }
                     strokeDasharray="18 54"
                     strokeLinecap="round"
                     className={
-                      isLineageActive
+                      isStrained || isLineageActive
                         ? 'timeline-flow-fast'
                         : edge.edge_type === 'mainline'
                         ? 'timeline-flow'
@@ -789,7 +898,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
               );
             })}
 
-            {/* Click Ripples */}
+            {/* Click & Snap-Back Shockwave Ripples */}
             {ripples.map((r) => (
               <circle
                 key={r.id}
@@ -803,7 +912,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
               />
             ))}
 
-            {/* Ghost Anchor Tethers + Draggable Nexus Progress Orbs */}
+            {/* Taut Anchor Tethers + Pullable Nexus Progress Orbs */}
             {timeline.nodes.map((node) => {
               const p = livePos.get(node.id);
               if (!p) return null;
@@ -813,7 +922,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
               const isDragging = draggingNodeId === node.id;
               const stemEndY = p.cardAbove ? p.y - STEM_LEN : p.y + STEM_LEN;
 
-              const radius = isFocused ? 17 : 15;
+              const radius = isFocused || p.tension > 0.15 ? 17 : 15;
               const circumference = 2 * Math.PI * radius;
               const dashOffset =
                 circumference * (1 - Math.min(100, Math.max(0, node.progress.percent)) / 100);
@@ -824,25 +933,25 @@ export const MarvelTimelineView: React.FC<Props> = ({
                   opacity={isHighlighted ? 1 : 0.2}
                   className="transition-opacity duration-200"
                 >
-                  {/* Ghost anchor & elastic tether when node has been gently nudged */}
-                  {p.nudged && (
-                    <g opacity={0.5}>
+                  {/* Visible taut steel anchor tether while being pulled or recoiling */}
+                  {p.tension > 0.03 && (
+                    <g opacity={0.35 + p.tension * 0.5}>
                       <line
                         x1={p.baseX}
                         y1={p.baseY}
                         x2={p.x}
                         y2={p.y}
                         stroke={col}
-                        strokeWidth={1.2}
-                        strokeDasharray="3 4"
+                        strokeWidth={1.2 + p.tension * 1.4}
+                        strokeDasharray="2 3"
                       />
                       <circle
                         cx={p.baseX}
                         cy={p.baseY}
-                        r={4.5}
+                        r={3.5 + p.tension * 2}
                         fill="none"
                         stroke={col}
-                        strokeWidth={1.2}
+                        strokeWidth={1.4}
                       />
                     </g>
                   )}
@@ -854,31 +963,25 @@ export const MarvelTimelineView: React.FC<Props> = ({
                     x2={p.x}
                     y2={stemEndY}
                     stroke={col}
-                    strokeWidth={isFocused ? 2 : 1.2}
-                    strokeOpacity={isFocused ? 0.9 : 0.55}
-                    strokeDasharray={isFocused ? undefined : '2 3'}
+                    strokeWidth={isFocused || p.tension > 0.1 ? 2 : 1.2}
+                    strokeOpacity={isFocused || p.tension > 0.1 ? 0.92 : 0.55}
+                    strokeDasharray={isFocused || p.tension > 0.1 ? undefined : '2 3'}
                   />
                   <circle cx={p.x} cy={stemEndY} r={isFocused ? 3 : 2.5} fill={col} />
 
-                  {/* Interactive Draggable Orb Hit Target */}
+                  {/* Pullable Nexus Orb Hit Target */}
                   <g
                     data-interactive="true"
                     onMouseEnter={() => !draggingNodeId && setHoveredId(node.id)}
                     onMouseLeave={() => !draggingNodeId && setHoveredId(null)}
                     onMouseDown={(e) => startNodeDrag(e, node.id)}
                     onClick={() => {
-                      if (nodeDragRef.current?.moved) return;
+                      if (suppressClickRef.current) return;
                       spawnRipple(p.x, p.y, col);
                       onSelectGoal(node.id);
                     }}
-                    onDoubleClick={(e) => {
-                      e.stopPropagation();
-                      resetSingleNode(node.id);
-                      spawnRipple(p.baseX, p.baseY, col);
-                    }}
                     className={`pointer-events-auto ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
                   >
-                    {/* Generous invisible hit circle for easy grabbing */}
                     <circle cx={p.x} cy={p.y} r={24} fill="transparent" />
 
                     {(node.status === 'active' ||
@@ -895,16 +998,15 @@ export const MarvelTimelineView: React.FC<Props> = ({
                       />
                     )}
 
-                    {/* Subtle outer ring when dragging/focused */}
-                    {isFocused && (
+                    {(isFocused || p.tension > 0.12) && (
                       <circle
                         cx={p.x}
                         cy={p.y}
-                        r={21}
+                        r={21 + p.tension * 3}
                         fill="none"
                         stroke={col}
                         strokeWidth={1.4}
-                        strokeOpacity={0.75}
+                        strokeOpacity={0.6 + p.tension * 0.35}
                         strokeDasharray="4 4"
                       />
                     )}
@@ -914,11 +1016,11 @@ export const MarvelTimelineView: React.FC<Props> = ({
                       cy={p.y}
                       r={radius}
                       fill={cfg.rootBg}
-                      stroke={isFocused ? col : cfg.borderStrong}
-                      strokeWidth={isFocused ? 2 : 1.5}
+                      stroke={isFocused || p.tension > 0.1 ? col : cfg.borderStrong}
+                      strokeWidth={isFocused || p.tension > 0.1 ? 2 : 1.5}
                     />
 
-                    {/* Progress ring SVG arc */}
+                    {/* Progress ring */}
                     <circle
                       cx={p.x}
                       cy={p.y}
@@ -932,13 +1034,13 @@ export const MarvelTimelineView: React.FC<Props> = ({
                       transform={`rotate(-90 ${p.x} ${p.y})`}
                     />
 
-                    {/* Inner Nexus core (double-circle soft bloom, no filter) */}
+                    {/* Inner Nexus core */}
                     <circle
                       cx={p.x}
                       cy={p.y}
                       r={isFocused ? 9.5 : 8}
                       fill={node.progress.percent >= 100 ? cfg.success : col}
-                      opacity={0.22}
+                      opacity={0.22 + p.tension * 0.2}
                     />
                     <circle
                       cx={p.x}
@@ -983,7 +1085,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
             </div>
           )}
 
-          {/* Floating Crisp Goal Cards (draggable by header/card surface!) */}
+          {/* Floating Crisp Goal Cards (pullable with steel-cable spring snap-back!) */}
           {timeline.nodes.map((node) => {
             const p = livePos.get(node.id);
             if (!p) return null;
@@ -1005,21 +1107,21 @@ export const MarvelTimelineView: React.FC<Props> = ({
                 onMouseLeave={() => !draggingNodeId && setHoveredId(null)}
                 onMouseDown={(e) => startNodeDrag(e, node.id)}
                 className={`absolute border flex flex-col overflow-hidden ${
-                  isDragging
-                    ? 'cursor-grabbing'
-                    : 'transition-opacity duration-200'
+                  isDragging ? 'cursor-grabbing' : 'transition-opacity duration-200'
                 }`}
                 style={{
                   left: cardLeft,
                   top: cardTop,
                   width: CARD_W,
                   height: CARD_H,
-                  zIndex: isDragging ? 30 : isHovered ? 20 : 1,
-                  backgroundColor: isHovered || isDragging ? cfg.cardHoverBg : cfg.cardBg,
-                  borderColor: isHovered || isDragging ? col : cfg.border,
+                  zIndex: isDragging ? 30 : isHovered || p.tension > 0.05 ? 20 : 1,
+                  backgroundColor:
+                    isHovered || isDragging || p.tension > 0.1 ? cfg.cardHoverBg : cfg.cardBg,
+                  borderColor:
+                    isHovered || isDragging || p.tension > 0.1 ? col : cfg.border,
                   opacity: isHighlighted ? 1 : 0.24,
                   boxShadow:
-                    isHovered || isDragging
+                    isHovered || isDragging || p.tension > 0.1
                       ? cfg.isLight
                         ? `0 10px 26px rgba(17,17,20,0.14), 0 0 0 1px ${col}66`
                         : `0 12px 32px rgba(0,0,0,0.58), 0 0 0 1px ${col}55`
@@ -1039,7 +1141,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
                   />
                 </div>
 
-                {/* Draggable Header */}
+                {/* Pullable Header */}
                 <div
                   className={`px-2.5 py-1.5 flex items-center justify-between gap-1.5 border-b text-[10.5px] ${
                     isDragging ? 'cursor-grabbing' : 'cursor-grab'
@@ -1054,7 +1156,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        if (nodeDragRef.current?.moved) return;
+                        if (dragTargetRef.current?.moved) return;
                         spawnRipple(p.x, p.y, col);
                         onSelectGoal(node.id);
                       }}
@@ -1082,17 +1184,6 @@ export const MarvelTimelineView: React.FC<Props> = ({
                     )}
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
-                    {p.nudged && (
-                      <button
-                        type="button"
-                        onClick={() => resetSingleNode(node.id)}
-                        title={t('timelineResetNodes')}
-                        className="p-0.5 border hover:bg-white/10 cursor-pointer"
-                        style={{ borderColor: `${col}55`, color: col }}
-                      >
-                        <RotateCcw className="w-2.5 h-2.5" />
-                      </button>
-                    )}
                     <button
                       type="button"
                       onClick={() => onCreateGoal(node.id)}
@@ -1125,7 +1216,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
                 {/* Title */}
                 <div
                   onClick={() => {
-                    if (nodeDragRef.current?.moved) return;
+                    if (dragTargetRef.current?.moved) return;
                     spawnRipple(p.x, p.y, col);
                     onSelectGoal(node.id);
                   }}
