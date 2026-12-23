@@ -32,8 +32,25 @@ interface SpringBody {
 }
 
 interface WireTwang {
-  amp: number; // Transverse high-frequency vibration amplitude in px (wire-only, never jelly on card)
+  amp: number; // Perpendicular high-frequency vibration amplitude in px (wire-only, never jelly on card)
   phase: number;
+}
+
+interface EdgeLiveStress {
+  dL: number;
+  tension: number;
+  stressNorm: number; // >0 taut [0..1], <0 relaxed [-1..0]
+  twang: number;
+}
+
+interface RestEdge {
+  id: string;
+  fromId: string;
+  toId: string;
+  L0: number;
+  u0x: number;
+  u0y: number;
+  baseT0: number;
 }
 
 const STEP_GAP = 344;
@@ -43,16 +60,28 @@ const CARD_W = 248;
 const CARD_H = 148;
 const STEM_LEN = 26;
 
-// High-tension steel-cable physics: short heavy pull, crisp near-critical snap-back (~2% overshoot, zero jelly!)
-const MAX_PULL_X = 34;
-const MAX_PULL_Y = 26;
-const K_ANCHOR = 1380; // Very stiff steel anchor (omega_0 ≈ 37.1 rad/s)
-const K_COUPLE = 95;   // Mechanical tension transmitted subtly (~2-4px) to directly linked nodes
-const DAMPING = 57.5;  // Damping ratio zeta ≈ 0.77 -> razor-sharp 160ms snap-back, virtually zero wobble
+// Mode A — Pre-tensioned piano-wire anisotropic steel-cable physics:
+// Unilateral (tension-only) per-edge forces + virtual-hand equilibrium -> real directional stress contrast!
+const REF_EDGE_LEN = 180;
+const PRE_TENSION = 3400;   // High baseline piano-wire tension (scaled by L0 / REF_EDGE_LEN)
+const K_AXIAL = 1250;       // Stiff axial steel modulus
+const K_HARD = 140;         // Rapid quadratic wall on positive stretch
+const C_AXIAL = 22;         // Axial viscous damper along cable axis
+const K_ANCHOR = 220;       // Light structural track anchor
+const C_NODE = 46;          // Near-critical node damping (crisp lock-in, zero jelly)
+const K_HAND = 170;         // Virtual-hand spring stiffness so user physically feels directional resistance
+const MAX_HAND_DIST = 82;   // Soft-saturated hand pull reach
+const SLACK_BOW_SCALE = 0.25; // Restrained Mode A compression (taut & crisp, never floppy)
+const TWANG_FREQ = 340;     // ~54 Hz ultra-crisp metallic wire hum
+const TWANG_DECAY = 21;     // Fast ~150ms metallic ring-down
+const TWANG_GAIN = 0.00055;
+const MAX_TWANG = 3.4;
 
-function steelPullCurve(raw: number, limit: number): number {
-  // Stiff progressive resistance right from the first pixel
-  return Math.tanh(raw / (limit * 1.45)) * limit;
+function saturateHand(dx: number, dy: number, maxDist: number): { hx: number; hy: number } {
+  const d = Math.hypot(dx, dy);
+  if (d < 1e-4) return { hx: 0, hy: 0 };
+  const scaled = maxDist * Math.tanh(d / maxDist);
+  return { hx: (dx / d) * scaled, hy: (dy / d) * scaled };
 }
 
 /** Deterministic small signed hash in [-1, 1] for breaking mechanical symmetry cleanly */
@@ -88,11 +117,12 @@ export const MarvelTimelineView: React.FC<Props> = ({
   const [zoom, setZoom] = useState(1);
   const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
   const [springState, setSpringState] = useState<Record<string, SpringBody>>({});
-  const [wireTwangs, setWireTwangs] = useState<Record<string, number>>({});
+  const [edgeStressState, setEdgeStressState] = useState<Record<string, EdgeLiveStress>>({});
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const bodiesRef = useRef<Map<string, SpringBody>>(new Map());
   const twangsRef = useRef<Map<string, WireTwang>>(new Map());
+  const edgeLiveRef = useRef<Map<string, EdgeLiveStress>>(new Map());
   const simRafRef = useRef<number | null>(null);
   const lastFrameRef = useRef<number>(0);
   const suppressClickRef = useRef<boolean>(false);
@@ -117,8 +147,8 @@ export const MarvelTimelineView: React.FC<Props> = ({
     nodeId: string;
     startClientX: number;
     startClientY: number;
-    targetDx: number;
-    targetDy: number;
+    mouseDx: number;
+    mouseDy: number;
     moved: boolean;
   } | null>(null);
 
@@ -129,23 +159,6 @@ export const MarvelTimelineView: React.FC<Props> = ({
     });
     return m;
   }, [timeline.branches, cfg.timelineColors]);
-
-  // Adjacency for coupled cable tension & edge lookup for wire twang
-  const { adjacency, edgesByNode } = useMemo(() => {
-    const adj = new Map<string, string[]>();
-    const byNode = new Map<string, string[]>();
-    for (const n of timeline.nodes) {
-      adj.set(n.id, []);
-      byNode.set(n.id, []);
-    }
-    for (const e of timeline.edges) {
-      adj.get(e.from_goal_id)?.push(e.to_goal_id);
-      adj.get(e.to_goal_id)?.push(e.from_goal_id);
-      byNode.get(e.from_goal_id)?.push(e.id);
-      byNode.get(e.to_goal_id)?.push(e.id);
-    }
-    return { adjacency: adj, edgesByNode: byNode };
-  }, [timeline.nodes, timeline.edges]);
 
   // Organic non-uniform multiverse track layout:
   // Keeps collision-free tracks while introducing subtle deterministic asymmetry so arcs aren't rigidly identical
@@ -215,6 +228,38 @@ export const MarvelTimelineView: React.FC<Props> = ({
     };
   }, [timeline]);
 
+  // Rest-state edge geometry for true anisotropic cable tension & per-node edge lookup
+  const { restEdges, restEdgesByNode } = useMemo(() => {
+    const edges: RestEdge[] = [];
+    const byNode = new Map<string, RestEdge[]>();
+    for (const n of timeline.nodes) {
+      byNode.set(n.id, []);
+    }
+    for (const e of timeline.edges) {
+      const a = layout.pos.get(e.from_goal_id);
+      const b = layout.pos.get(e.to_goal_id);
+      if (!a || !b) continue;
+      const rx = b.x - a.x;
+      const ry = b.y - a.y;
+      const L0 = Math.max(20, Math.hypot(rx, ry));
+      // Scale pre-tension by L0/REF_EDGE_LEN so transverse stiffness T0/L0 stays uniform across all edge lengths
+      const baseT0 = PRE_TENSION * Math.min(2.4, Math.max(0.75, L0 / REF_EDGE_LEN));
+      const re: RestEdge = {
+        id: e.id,
+        fromId: e.from_goal_id,
+        toId: e.to_goal_id,
+        L0,
+        u0x: rx / L0,
+        u0y: ry / L0,
+        baseT0,
+      };
+      edges.push(re);
+      byNode.get(re.fromId)?.push(re);
+      byNode.get(re.toId)?.push(re);
+    }
+    return { restEdges: edges, restEdgesByNode: byNode };
+  }, [timeline.nodes, timeline.edges, layout.pos]);
+
   // Keep spring bodies initialized for current nodes
   useEffect(() => {
     const map = bodiesRef.current;
@@ -229,71 +274,127 @@ export const MarvelTimelineView: React.FC<Props> = ({
     }
   }, [timeline.nodes]);
 
-  // Stiff near-critical steel-cable physics + high-frequency metallic wire twang solver (0% idle CPU)
+  // Anisotropic pre-tensioned piano-wire physics + normal-axis metallic twang solver (0% idle CPU)
   const ensureSimRunning = useCallback(() => {
     if (simRafRef.current !== null) return;
     lastFrameRef.current = performance.now();
 
     const stepLoop = (now: number) => {
-      const rawDt = Math.min(0.028, Math.max(0.001, (now - lastFrameRef.current) / 1000));
+      const rawDt = Math.min(0.032, Math.max(0.002, (now - lastFrameRef.current) / 1000));
       lastFrameRef.current = now;
 
       const bodies = bodiesRef.current;
       const twangs = twangsRef.current;
+      const edgeLive = edgeLiveRef.current;
       const dragged = dragTargetRef.current;
-      // 3 sub-steps keeps ultra-stiff K_ANCHOR=1380 unconditionally rock-solid at any frame rate
-      const subSteps = 3;
+
+      // 8 sub-steps keep stiff axial cable modulus unconditionally rock-solid
+      const subSteps = 8;
       const dt = rawDt / subSteps;
 
       for (let s = 0; s < subSteps; s++) {
-        const forces = new Map<string, { ax: number; ay: number }>();
-
+        const forces = new Map<string, { fx: number; fy: number }>();
         bodies.forEach((b, id) => {
-          if (dragged && dragged.nodeId === id && dragged.moved) return;
-          let fx = -K_ANCHOR * b.dx - DAMPING * b.vx;
-          let fy = -K_ANCHOR * b.dy - DAMPING * b.vy;
-
-          const neighbors = adjacency.get(id) || [];
-          for (const nid of neighbors) {
-            const nb = bodies.get(nid);
-            if (!nb) continue;
-            fx += K_COUPLE * (nb.dx - b.dx);
-            fy += K_COUPLE * (nb.dy - b.dy);
-          }
-          forces.set(id, { ax: fx, ay: fy });
+          forces.set(id, {
+            fx: -K_ANCHOR * b.dx - C_NODE * b.vx,
+            fy: -K_ANCHOR * b.dy - C_NODE * b.vy,
+          });
         });
 
-        bodies.forEach((b, id) => {
-          if (dragged && dragged.nodeId === id && dragged.moved) {
-            // Tight, mechanical tracking with zero mushiness
-            const alpha = Math.min(1, dt * 42);
-            b.dx += (dragged.targetDx - b.dx) * alpha;
-            b.dy += (dragged.targetDy - b.dy) * alpha;
-            b.vx = 0;
-            b.vy = 0;
-            return;
+        // Virtual hand spring on dragged node -> equilibrium displacement directly reflects directional cable stiffness!
+        if (dragged && dragged.moved) {
+          const b = bodies.get(dragged.nodeId);
+          const f = forces.get(dragged.nodeId);
+          if (b && f) {
+            const { hx, hy } = saturateHand(dragged.mouseDx, dragged.mouseDy, MAX_HAND_DIST);
+            f.fx += K_HAND * (hx - b.dx);
+            f.fy += K_HAND * (hy - b.dy);
           }
+        }
+
+        // Unilateral (tension-only!) anisotropic cable force per edge
+        for (const e of restEdges) {
+          const pa = layout.pos.get(e.fromId);
+          const pb = layout.pos.get(e.toId);
+          const ba = bodies.get(e.fromId);
+          const bb = bodies.get(e.toId);
+          const fa = forces.get(e.fromId);
+          const fb = forces.get(e.toId);
+          if (!pa || !pb || !ba || !bb || !fa || !fb) continue;
+
+          const rx = pb.x + bb.dx - (pa.x + ba.dx);
+          const ry = pb.y + bb.dy - (pa.y + ba.dy);
+          const L = Math.max(12, Math.hypot(rx, ry));
+          const ux = rx / L;
+          const uy = ry / L;
+          const dL = L - e.L0;
+
+          const vAxial = (bb.vx - ba.vx) * ux + (bb.vy - ba.vy) * uy;
+
+          // Piano-wire constitutive law: T >= 0 always (steel cable can pull, never push)
+          let T = e.baseT0 + K_AXIAL * dL;
+          if (dL > 0) {
+            T += K_HARD * dL * dL;
+          }
+          if (T > 0) {
+            T += C_AXIAL * vAxial;
+          }
+          T = Math.max(0, T);
+
+          // Subtract rest pre-tension vector so rest state has exact zero net drift
+          const fxA = T * ux - e.baseT0 * e.u0x;
+          const fyA = T * uy - e.baseT0 * e.u0y;
+
+          fa.fx += fxA;
+          fa.fy += fyA;
+          fb.fx -= fxA;
+          fb.fy -= fyA;
+
+          if (s === subSteps - 1) {
+            const stressNorm =
+              T >= e.baseT0
+                ? Math.min(1, (T - e.baseT0) / 4800)
+                : -Math.min(1, (e.baseT0 - T) / Math.max(1, e.baseT0));
+            const prev = edgeLive.get(e.id);
+            edgeLive.set(e.id, {
+              dL,
+              tension: T,
+              stressNorm,
+              twang: prev?.twang || 0,
+            });
+          }
+        }
+
+        // Symplectic Euler integration
+        bodies.forEach((b, id) => {
           const f = forces.get(id);
           if (!f) return;
-          b.vx += f.ax * dt;
-          b.vy += f.ay * dt;
+          b.vx += f.fx * dt;
+          b.vy += f.fy * dt;
           b.dx += b.vx * dt;
           b.dy += b.vy * dt;
         });
       }
 
-      // Advance high-frequency steel wire vibration (44 Hz, rapid metallic damping in ~180ms)
+      // Advance per-edge perpendicular high-frequency metallic wire hum (~54 Hz, ~150ms decay)
       let maxTwang = 0;
-      const nextTwangs: Record<string, number> = {};
-      const decay = Math.exp(-18 * rawDt);
+      const decay = Math.exp(-TWANG_DECAY * rawDt);
       twangs.forEach((tw, edgeId) => {
         tw.amp *= decay;
-        tw.phase += rawDt * 275; // ~44 Hz crisp taut string hum
-        if (tw.amp < 0.08) {
+        tw.phase += rawDt * TWANG_FREQ;
+        if (tw.amp < 0.05) {
           twangs.delete(edgeId);
+          const live = edgeLive.get(edgeId);
+          if (live) live.twang = 0;
         } else {
           if (tw.amp > maxTwang) maxTwang = tw.amp;
-          nextTwangs[edgeId] = Math.sin(tw.phase) * tw.amp;
+          const val = Math.sin(tw.phase) * tw.amp;
+          const live = edgeLive.get(edgeId);
+          if (live) {
+            live.twang = val;
+          } else {
+            edgeLive.set(edgeId, { dL: 0, tension: PRE_TENSION, stressNorm: 0, twang: val });
+          }
         }
       });
 
@@ -307,7 +408,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
         }
       });
 
-      if (!dragged && maxEnergy < 0.06 && maxTwang < 0.08) {
+      if (!dragged && maxEnergy < 0.05 && maxTwang < 0.05) {
         bodies.forEach((b) => {
           b.dx = 0;
           b.dy = 0;
@@ -315,19 +416,27 @@ export const MarvelTimelineView: React.FC<Props> = ({
           b.vy = 0;
         });
         twangs.clear();
+        edgeLive.clear();
         setSpringState({});
-        setWireTwangs({});
+        setEdgeStressState({});
         simRafRef.current = null;
         return;
       }
 
+      const nextEdges: Record<string, EdgeLiveStress> = {};
+      edgeLive.forEach((val, eid) => {
+        if (Math.abs(val.stressNorm) > 0.01 || Math.abs(val.twang) > 0.04) {
+          nextEdges[eid] = { ...val };
+        }
+      });
+
       setSpringState(nextSnap);
-      setWireTwangs(nextTwangs);
+      setEdgeStressState(nextEdges);
       simRafRef.current = window.requestAnimationFrame(stepLoop);
     };
 
     simRafRef.current = window.requestAnimationFrame(stepLoop);
-  }, [adjacency]);
+  }, [restEdges, layout.pos]);
 
   useEffect(() => {
     return () => {
@@ -385,7 +494,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
     return () => window.cancelAnimationFrame(id);
   }, [fitToCanvas, timeline.nodes.length, timeline.branches.length]);
 
-  // Window pointer tracking while pulling a high-tension node
+  // Window pointer tracking for virtual-hand force-equilibrium dragging
   useEffect(() => {
     if (!draggingNodeId) return;
 
@@ -396,8 +505,8 @@ export const MarvelTimelineView: React.FC<Props> = ({
       const rawY = e.clientY - dtgt.startClientY;
       if (!dtgt.moved && Math.abs(rawX) < 3 && Math.abs(rawY) < 3) return;
       dtgt.moved = true;
-      dtgt.targetDx = steelPullCurve(rawX / zoom, MAX_PULL_X);
-      dtgt.targetDy = steelPullCurve(rawY / zoom, MAX_PULL_Y);
+      dtgt.mouseDx = rawX / zoom;
+      dtgt.mouseDy = rawY / zoom;
       ensureSimRunning();
     };
 
@@ -416,17 +525,34 @@ export const MarvelTimelineView: React.FC<Props> = ({
 
         const b = bodiesRef.current.get(releasedId);
         if (b) {
-          // Pure crisp snap-back (no artificial slingshot velocity!) + excite high-freq metallic hum on connected wires
-          b.vx = 0;
-          b.vy = 0;
-          const pullMag = Math.hypot(b.dx, b.dy);
-          if (pullMag > 5) {
-            const connectedEdges = edgesByNode.get(releasedId) || [];
-            const twangAmp = Math.min(4.2, pullMag * 0.14);
-            for (const eid of connectedEdges) {
-              twangsRef.current.set(eid, { amp: twangAmp, phase: 0 });
+          // Excite normal-axis high-freq twang ONLY on edges that were actually loaded/plucked!
+          const connected = restEdgesByNode.get(releasedId) || [];
+          for (const e of connected) {
+            const live = edgeLiveRef.current.get(e.id);
+            const curTension = live ? live.tension : e.baseT0;
+            const excessTension = curTension - e.baseT0;
+            // Perpendicular displacement component so transverse pluck rings sharpest
+            const nx = -e.u0y;
+            const ny = e.u0x;
+            const transversePull = Math.abs(b.dx * nx + b.dy * ny);
+
+            if (excessTension > 60 || (curTension > e.baseT0 * 0.65 && transversePull > 4)) {
+              const amp = Math.min(
+                MAX_TWANG,
+                Math.max(0, excessTension) * TWANG_GAIN + transversePull * 0.085
+              );
+              if (amp > 0.2) {
+                const existing = twangsRef.current.get(e.id);
+                twangsRef.current.set(e.id, {
+                  amp: Math.max(existing?.amp || 0, amp),
+                  phase: 0,
+                });
+              }
             }
           }
+          // Crisp snap-back without slingshot velocity boost
+          b.vx *= 0.25;
+          b.vy *= 0.25;
         }
         ensureSimRunning();
       }
@@ -438,7 +564,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
       window.removeEventListener('mousemove', onWindowMove);
       window.removeEventListener('mouseup', onWindowUp);
     };
-  }, [draggingNodeId, zoom, ensureSimRunning, edgesByNode]);
+  }, [draggingNodeId, zoom, ensureSimRunning, restEdgesByNode]);
 
   const startNodeDrag = (e: React.MouseEvent, nodeId: string) => {
     if (e.button !== 0) return;
@@ -449,8 +575,8 @@ export const MarvelTimelineView: React.FC<Props> = ({
       nodeId,
       startClientX: e.clientX,
       startClientY: e.clientY,
-      targetDx: cur.dx,
-      targetDy: cur.dy,
+      mouseDx: cur.dx,
+      mouseDy: cur.dy,
       moved: false,
     };
     setDraggingNodeId(nodeId);
@@ -833,14 +959,26 @@ export const MarvelTimelineView: React.FC<Props> = ({
               />
             </g>
 
-            {/* Asymmetric Sculptural Steel Cables (distinct fork/merge tension geometry + high-freq wire twang!) */}
+            {/* Asymmetric Pre-Tensioned Piano-Wire Steel Cables (per-edge anisotropic stress + true normal-axis twang!) */}
             {timeline.edges.map((edge) => {
               const from = livePos.get(edge.from_goal_id);
               const to = livePos.get(edge.to_goal_id);
               if (!from || !to) return null;
 
-              const edgeTension = Math.max(from.tension, to.tension);
-              const twang = wireTwangs[edge.id] || 0;
+              const stress = edgeStressState[edge.id];
+              const stressNorm = stress?.stressNorm || 0;
+              const dL = stress?.dL || 0;
+              const twang = stress?.twang || 0;
+              const taut = Math.max(0, stressNorm);   // [0..1] positive stretch
+              const slack = Math.max(0, -stressNorm); // [0..1] restrained compression relief
+
+              const rx = to.x - from.x;
+              const ry = to.y - from.y;
+              const L = Math.max(12, Math.hypot(rx, ry));
+              // True perpendicular normal vector of this edge
+              const nx = -ry / L;
+              const ny = rx / L;
+
               const h1 = hashUnit(`c1:${edge.id}`);
               const h2 = hashUnit(`c2:${edge.id}`);
 
@@ -876,20 +1014,28 @@ export const MarvelTimelineView: React.FC<Props> = ({
                 yBias2 = -h1 * 6;
               }
 
-              // Under steel tension, cable straightens tautly (reduces curve slack & vertical bias)
-              const slack = 1 - edgeTension * 0.45;
-              const dx = Math.max(Math.abs(to.x - from.x), 90);
-              const cp1x = from.x + dx * (0.28 + (f1 - 0.28) * slack);
-              const cp2x = to.x - dx * (0.28 + (f2 - 0.28) * slack);
-              const cp1y = from.y + yBias1 * slack + twang;
-              const cp2y = to.y + yBias2 * slack - twang * 0.8;
+              // Under positive tension: straightens tautly; under compression: subtle Mode A restrained relief
+              const curveFlatten = 1 - taut * 0.72;
+              const extraSag = slack * Math.max(0, -dL) * SLACK_BOW_SCALE;
+              const sagDirX = edge.edge_type === 'mainline' ? 0 : nx * (yBias1 >= 0 ? 1 : -1);
+              const sagDirY = edge.edge_type === 'mainline' ? 1 : ny * (yBias1 >= 0 ? 1 : -1);
+
+              const dxSpan = Math.max(Math.abs(to.x - from.x), 90);
+              const cp1x = from.x + dxSpan * (0.25 + (f1 - 0.25) * curveFlatten) + sagDirX * extraSag + nx * twang;
+              const cp2x = to.x - dxSpan * (0.25 + (f2 - 0.25) * curveFlatten) + sagDirX * extraSag - nx * twang * 0.85;
+              const cp1y = from.y + yBias1 * curveFlatten + sagDirY * extraSag + ny * twang;
+              const cp2y = to.y + yBias2 * curveFlatten + sagDirY * extraSag - ny * twang * 0.85;
 
               const mainPath = `M ${from.x} ${from.y} C ${cp1x} ${cp1y}, ${cp2x} ${cp2y}, ${to.x} ${to.y}`;
 
-              // Asymmetric companion filament with subtle per-edge weave & high-freq twang harmonics
-              const braid1 = (edge.from_lane === edge.to_lane ? 5.5 : 8.5) * (h1 >= 0 ? 1 : -1) + twang * 1.45;
-              const braid2 = (edge.from_lane === edge.to_lane ? -4.5 : -7.5) * (h1 >= 0 ? 1 : -1) - twang * 1.3;
-              const braidPath = `M ${from.x} ${from.y} C ${cp1x + h2 * 16} ${cp1y + braid1}, ${cp2x - h1 * 16} ${cp2y + braid2}, ${to.x} ${to.y}`;
+              // Asymmetric companion filament tightens onto core when taut, loosens slightly when relaxed
+              const braidScale = (edge.from_lane === edge.to_lane ? 5.5 : 8.5) * (1 - taut * 0.65) + slack * 2.4;
+              const braidSign = h1 >= 0 ? 1 : -1;
+              const bcp1x = cp1x + h2 * 14 * curveFlatten + nx * (braidScale * braidSign + twang * 1.45);
+              const bcp1y = cp1y + ny * (braidScale * braidSign + twang * 1.45);
+              const bcp2x = cp2x - h1 * 14 * curveFlatten - nx * (braidScale * 0.85 * braidSign + twang * 1.3);
+              const bcp2y = cp2y - ny * (braidScale * 0.85 * braidSign + twang * 1.3);
+              const braidPath = `M ${from.x} ${from.y} C ${bcp1x} ${bcp1y}, ${bcp2x} ${bcp2y}, ${to.x} ${to.y}`;
 
               const strokeColor =
                 edge.edge_type === 'branch_fork'
@@ -904,7 +1050,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
                   lineageSet.has(edge.to_goal_id)
               );
               const isHighlighted = !lineageSet || isLineageActive;
-              const isStrained = edgeTension > 0.08 || Math.abs(twang) > 0.15;
+              const isStrained = taut > 0.08 || Math.abs(twang) > 0.15;
 
               return (
                 <g
@@ -912,13 +1058,13 @@ export const MarvelTimelineView: React.FC<Props> = ({
                   opacity={isHighlighted ? 1 : 0.16}
                   className="transition-opacity duration-200"
                 >
-                  {/* Soft vector underlay aura */}
+                  {/* Soft vector underlay aura — brightens strictly on taut edges, dims on relaxed edges */}
                   <path
                     d={mainPath}
                     fill="none"
-                    stroke={strokeColor}
-                    strokeWidth={8 + edgeTension * 5}
-                    strokeOpacity={0.09 + edgeTension * 0.16 + (isLineageActive ? 0.06 : 0)}
+                    stroke={taut > 0.25 ? (cfg.isLight ? strokeColor : '#ffffff') : strokeColor}
+                    strokeWidth={8 + taut * 6}
+                    strokeOpacity={Math.max(0.02, 0.09 + taut * 0.22 - slack * 0.06 + (isLineageActive ? 0.05 : 0))}
                     strokeLinecap="round"
                   />
                   {/* Woven asymmetric secondary steel filament */}
@@ -926,21 +1072,34 @@ export const MarvelTimelineView: React.FC<Props> = ({
                     d={braidPath}
                     fill="none"
                     stroke={strokeColor}
-                    strokeWidth={isStrained ? 1.3 : 1}
-                    strokeOpacity={0.32 + edgeTension * 0.34}
+                    strokeWidth={1 + taut * 0.45}
+                    strokeOpacity={Math.max(0.14, 0.32 + taut * 0.38 - slack * 0.18)}
                   />
-                  {/* Primary taut steel cable */}
+                  {/* Primary taut piano-wire steel cable */}
                   <path
                     d={mainPath}
                     fill="none"
                     stroke={strokeColor}
                     strokeWidth={
                       (edge.edge_type === 'mainline' ? 3.1 : 2.5) +
-                      edgeTension * 0.9 +
-                      (isLineageActive ? 0.45 : 0)
+                      taut * 1.1 -
+                      slack * 0.45 +
+                      (isLineageActive ? 0.4 : 0)
                     }
+                    strokeOpacity={Math.max(0.42, 0.94 + taut * 0.06 - slack * 0.42)}
                     strokeLinecap="round"
                   />
+                  {/* White-hot metallic stress glint — appears ONLY on stretched / twanging cables */}
+                  {(taut > 0.04 || Math.abs(twang) > 0.12) && (
+                    <path
+                      d={mainPath}
+                      fill="none"
+                      stroke={cfg.isLight ? cfg.rootBg : '#ffffff'}
+                      strokeWidth={1.1 + taut * 0.85}
+                      strokeOpacity={Math.min(0.92, taut * 0.88 + Math.abs(twang) * 0.22)}
+                      strokeLinecap="round"
+                    />
+                  )}
                   {/* Crisp light pulse */}
                   <path
                     d={mainPath}
@@ -948,7 +1107,15 @@ export const MarvelTimelineView: React.FC<Props> = ({
                     stroke={cfg.isLight ? cfg.rootBg : '#ffffff'}
                     strokeWidth={isStrained || isLineageActive ? 1.8 : 1.4}
                     strokeOpacity={
-                      isStrained ? 0.9 : isLineageActive ? 0.8 : cfg.isLight ? 0.72 : 0.56
+                      isStrained
+                        ? 0.9
+                        : slack > 0.15
+                        ? 0.22
+                        : isLineageActive
+                        ? 0.8
+                        : cfg.isLight
+                        ? 0.72
+                        : 0.56
                     }
                     strokeDasharray="18 56"
                     strokeLinecap="round"
