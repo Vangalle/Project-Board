@@ -309,42 +309,49 @@ export const MarvelTimelineView: React.FC<Props> = ({
 
           if (tier === 1) {
             if (maxTierOnSide >= 2) {
-              // Tuck Tier 1 smoothly into [156..218px] so Tier 2 stays compact (< STEP_GAP) without doubling!
+              // Tuck Tier 1 smoothly into [154..216px] so Tier 2 stays compact (< STEP_GAP) without doubling!
               if (count === 1) {
-                pl.distFromMain = Math.round(186 + h * 20);
+                pl.distFromMain = Math.round(182 + h * 18);
               } else {
-                // Distribute non-overlapping co-tier branches with >= 50px label spacing
+                // Distribute non-overlapping co-tier branches with >= 50px label spacing inside [154..216px]
                 const flip = (artSeed + (side === 'lower' ? 1 : 0)) % 2 === 0;
-                const frac = count === 1 ? 0.5 : (flip ? count - 1 - idx : idx) / (count - 1);
-                pl.distFromMain = Math.round(156 + frac * 62 + h * 8);
+                const frac = (flip ? count - 1 - idx : idx) / (count - 1);
+                pl.distFromMain = Math.round(154 + frac * 62 + h * 6);
               }
             } else if (count === 1) {
-              // Single Tier 1 branch on this side: classic Golden Ratio band with opposite-side contrast
-              const sideBias = (artSeed + (side === 'upper' ? 0 : 1)) % 2 === 0 ? 18 : -22;
-              pl.distFromMain = Math.round(LANE_BAND + sideBias + h * 26);
+              // Single Tier 1 branch on this side: centered inside [168..226px] (strictly <= LANE_BAND = STEP_GAP/φ)
+              const sideBias = (artSeed + (side === 'upper' ? 0 : 1)) % 2 === 0 ? 12 : -16;
+              pl.distFromMain = Math.round(198 + sideBias + h * 18);
             } else {
-              // Multiple non-overlapping branches sharing Tier 1: spread across golden band [158..258px]
-              // Ensures rich 参差美感 AND >= 52px vertical spacing for left-side branch labels!
+              // Multiple non-overlapping branches sharing Tier 1: spread strictly inside [156..222px] (<= LANE_BAND)
+              // Gives clean ~58-66px 参差错落 & >= 46px label spacing without any node soaring too high!
               const flip = (artSeed + (side === 'lower' ? 1 : 0)) % 2 === 0;
               const frac = (flip ? count - 1 - idx : idx) / (count - 1);
-              pl.distFromMain = Math.round(158 + frac * 98 + h * 10);
+              pl.distFromMain = Math.round(156 + frac * 62 + h * 6);
             }
+            pl.distFromMain = Math.min(LANE_BAND, Math.max(GOLD_LOW, pl.distFromMain));
           } else {
             // Genuine simultaneous Tier 2+: Golden-converged card-safe increment (never 2× doubling!)
-            const baseTierDist = 172 + (tier - 1) * CARD_CLEAR_STEP;
-            const spread = count > 1 ? ((idx / (count - 1)) - 0.5) * 44 : 0;
-            pl.distFromMain = Math.round(baseTierDist + spread + h * 14);
+            const baseTierDist = 166 + (tier - 1) * CARD_CLEAR_STEP;
+            const spread = count > 1 ? ((idx / (count - 1)) - 0.5) * 40 : 0;
+            pl.distFromMain = Math.max(GOLD_LOW, Math.round(baseTierDist + spread + h * 12));
           }
-
-          pl.distFromMain = Math.max(GOLD_LOW, pl.distFromMain);
         });
 
-        // Guarantee >= 44px separation between left-side labels of co-tier branches
+        // Guarantee >= 46px separation between left-side labels of co-tier branches while respecting Tier 1 ceiling
         if (ordered.length > 1) {
           const byDist = [...ordered].sort((a, b) => a.distFromMain - b.distFromMain);
           for (let i = 1; i < byDist.length; i++) {
-            if (byDist[i].distFromMain - byDist[i - 1].distFromMain < 46) {
-              byDist[i].distFromMain = byDist[i - 1].distFromMain + 46;
+            if (byDist[i].distFromMain - byDist[i - 1].distFromMain < 48) {
+              byDist[i].distFromMain = byDist[i - 1].distFromMain + 48;
+            }
+          }
+          if (tier === 1) {
+            const overflow = byDist[byDist.length - 1].distFromMain - LANE_BAND;
+            if (overflow > 0) {
+              for (const item of byDist) {
+                item.distFromMain = Math.max(GOLD_LOW, item.distFromMain - overflow);
+              }
             }
           }
         }
@@ -415,7 +422,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
       if (side === 'upper' || side === 'lower') {
         cardAbove = side === 'upper';
         const xJitter = Math.round(hashUnit(`${artSeed}:x:${node.id}`) * 30);
-        const yRange = tier === 1 && (pl?.tierCount || 1) === 1 ? 30 : 18;
+        const yRange = tier === 1 && (pl?.tierCount || 1) === 1 ? 22 : 12;
         const yJitter = Math.round(hashUnit(`${artSeed}:yb:${node.id}`) * yRange);
         x += xJitter;
 
@@ -426,6 +433,8 @@ export const MarvelTimelineView: React.FC<Props> = ({
           mainCardSideByStep.get(node.step) === (side === 'upper' ? 'above' : 'below');
         const minFromMain = mainCardOnSameSide ? 204 : GOLD_LOW;
         if (dist < minFromMain) dist = minFromMain;
+        // Tier 1 stays strictly inside the Golden Ratio ceiling [145..235px] so no node ever soars too high
+        if (tier === 1 && dist > LANE_BAND) dist = LANE_BAND;
 
         // If a lower-tier branch node already occupies this (side, step), keep card-safe golden clearance
         const ssKey = `${side}:${node.step}`;
