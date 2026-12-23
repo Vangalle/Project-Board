@@ -79,6 +79,8 @@ const DICT = {
     timelineResetNodes: '重置节点位置',
     timelineDragHint: '拉动节点感受钢绳张力回弹 · 点击分支聚焦轨道',
     timelineBranchTip: '点击聚焦/取消聚焦该时间线分支',
+    timelineReseedArt: '随机枝形',
+    timelineReseedTip: '随机重绘各分支的艺术曲线与细丝形态',
 
     // Tree
     treeHeader: 'GOAL_TREE // 总目标 → 多层分目标 → 多层任务分解树',
@@ -404,6 +406,8 @@ const DICT = {
     timelineResetNodes: 'RESET POSITIONS',
     timelineDragHint: 'Pull any node for steel-cable tension recoil · Click branch to spotlight',
     timelineBranchTip: 'Click to spotlight / unfocus this timeline branch',
+    timelineReseedArt: 'Reseed',
+    timelineReseedTip: 'Regenerate procedural artistic branch curves & tendrils',
 
     // Tree
     treeHeader: 'GOAL_TREE // Project -> Multi-Level Goals -> Multi-Level Tasks',

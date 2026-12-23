@@ -7,6 +7,7 @@ import {
   GripHorizontal,
   Maximize2,
   Plus,
+  Sparkles,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -94,6 +95,371 @@ function hashUnit(key: string): number {
   return ((h >>> 0) % 1000) / 500 - 1;
 }
 
+interface CubicSeg {
+  x0: number;
+  y0: number;
+  cx1: number;
+  cy1: number;
+  cx2: number;
+  cy2: number;
+  x1: number;
+  y1: number;
+}
+
+function evalCubic(seg: CubicSeg, t: number): { x: number; y: number; tx: number; ty: number } {
+  const u = 1 - t;
+  const x =
+    u * u * u * seg.x0 +
+    3 * u * u * t * seg.cx1 +
+    3 * u * t * t * seg.cx2 +
+    t * t * t * seg.x1;
+  const y =
+    u * u * u * seg.y0 +
+    3 * u * u * t * seg.cy1 +
+    3 * u * t * t * seg.cy2 +
+    t * t * t * seg.y1;
+  const dtx =
+    3 * u * u * (seg.cx1 - seg.x0) +
+    6 * u * t * (seg.cx2 - seg.cx1) +
+    3 * t * t * (seg.x1 - seg.cx2);
+  const dty =
+    3 * u * u * (seg.cy1 - seg.y0) +
+    6 * u * t * (seg.cy2 - seg.cy1) +
+    3 * t * t * (seg.y1 - seg.cy2);
+  const len = Math.max(1e-4, Math.hypot(dtx, dty));
+  return { x, y, tx: dtx / len, ty: dty / len };
+}
+
+function evalSpline2(
+  s1: CubicSeg,
+  s2: CubicSeg,
+  t: number
+): { x: number; y: number; tx: number; ty: number } {
+  if (t <= 0.5) return evalCubic(s1, t * 2);
+  return evalCubic(s2, (t - 0.5) * 2);
+}
+
+function pointsToSmoothPath(pts: Array<{ x: number; y: number }>): string {
+  if (pts.length < 2) return '';
+  let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  const last = pts.length - 1;
+  for (let i = 0; i < last; i++) {
+    const p0 = pts[Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(last, i + 2)];
+    const cp1x = p1.x + (p2.x - p0.x) / 6;
+    const cp1y = p1.y + (p2.y - p0.y) / 6;
+    const cp2x = p2.x - (p3.x - p1.x) / 6;
+    const cp2y = p2.y - (p3.y - p1.y) / 6;
+    d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+  }
+  return d;
+}
+
+interface ArtisticEdgeGeom {
+  mainPath: string;
+  filaments: Array<{ d: string; width: number; opacityFactor: number }>;
+  tendrils: Array<{ d: string; tipX: number; tipY: number; opacity: number }>;
+}
+
+/**
+ * Generates rich, seeded artistic branch silhouettes (5 distinct C1-smooth 2-segment archetypes),
+ * varied companion braided/resonance filaments, and delicate organic micro-tendrils —
+ * all dynamically straightening under Mode A piano-wire tension and vibrating along the true normal!
+ */
+function buildArtisticEdgeGeometry(
+  edgeId: string,
+  edgeType: string,
+  sameLane: boolean,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  artSeed: number,
+  taut: number,
+  slack: number,
+  dL: number,
+  twang: number
+): ArtisticEdgeGeom {
+  const rx = x1 - x0;
+  const ry = y1 - y0;
+  const L = Math.max(24, Math.hypot(rx, ry));
+  const ux = rx / L;
+  const uy = ry / L;
+  // True perpendicular normal vector (ny >= 0 when rx >= 0)
+  const nx = -uy;
+  const ny = ux;
+  const hx = rx >= 0 ? 1 : -1;
+  // +awaySign * (nx, ny) always points toward the destination branch side (vertically away from main)
+  const awaySign = ry < 0 ? -1 : 1;
+
+  const h1 = hashUnit(`${artSeed}:a1:${edgeId}`);
+  const h2 = hashUnit(`${artSeed}:a2:${edgeId}`);
+  const h3 = hashUnit(`${artSeed}:a3:${edgeId}`);
+  const h4 = hashUnit(`${artSeed}:a4:${edgeId}`);
+  const h5 = hashUnit(`${artSeed}:a5:${edgeId}`);
+
+  // Under positive tension: artistic silhouette smoothly straightens into a taut piano wire
+  const curveFlatten = 1 - taut * 0.76;
+  const extraSag = slack * Math.max(0, -dL) * SLACK_BOW_SCALE;
+  const sagDirX = edgeType === 'mainline' ? 0 : nx * awaySign;
+  const sagDirY = edgeType === 'mainline' ? 1 : ny * awaySign;
+
+  let s1: CubicSeg;
+  let s2: CubicSeg;
+
+  if (edgeType === 'mainline' || sameLane) {
+    // Authoritative Sacred Timeline spine with subtle organic wave & asymmetric camber
+    const tMid = 0.44 + (h2 + 1) * 0.06;
+    const camber = h1 * (edgeType === 'mainline' ? 11 : 15) * curveFlatten;
+    const mx = x0 + rx * tMid + nx * (camber + twang) + sagDirX * extraSag;
+    const my = y0 + ry * tMid + ny * (camber + twang) + sagDirY * extraSag;
+
+    const tilt = h3 * 0.14 * curveFlatten;
+    const tmx = ux * Math.cos(tilt) - uy * Math.sin(tilt);
+    const tmy = ux * Math.sin(tilt) + uy * Math.cos(tilt);
+    const hIn = L * tMid * 0.38;
+    const hOut = L * (1 - tMid) * 0.38;
+
+    s1 = {
+      x0,
+      y0,
+      cx1: x0 + rx * tMid * 0.42,
+      cy1: y0 + ry * tMid * 0.42 + h4 * 6 * curveFlatten + ny * twang * 0.45,
+      cx2: mx - tmx * hIn,
+      cy2: my - tmy * hIn,
+      x1: mx,
+      y1: my,
+    };
+    s2 = {
+      x0: mx,
+      y0: my,
+      cx1: mx + tmx * hOut,
+      cy1: my + tmy * hOut,
+      cx2: x1 - rx * (1 - tMid) * 0.42,
+      cy2: y1 - ry * (1 - tMid) * 0.42 - h4 * 6 * curveFlatten - ny * twang * 0.4,
+      x1,
+      y1,
+    };
+  } else {
+    // 5 genuinely distinct artistic branch archetypes (no uniform repetitive S-curves!)
+    const archetype = Math.floor(((h1 + 1) * 0.5) * 5) % 5;
+    const isMerge = edgeType === 'branch_merge';
+    // Mirror peel/surge bias slightly for merges so inflows feel as varied as outflows
+    const dir = isMerge ? -awaySign : awaySign;
+
+    let tMid = 0.5;
+    let nMid = 0;
+    let startTanX = hx;
+    let startTanY = 0;
+    let startLen = L * 0.22;
+    let endTanX = hx;
+    let endTanY = 0;
+    let endLen = L * 0.22;
+    let midTiltRad = 0;
+    let midHandleIn = L * 0.18;
+    let midHandleOut = L * 0.18;
+
+    if (archetype === 0) {
+      // 0: TVA Long Peel-Off — hugs origin rail past midpoint, then peels dramatically into branch
+      tMid = (isMerge ? 0.44 : 0.56) + h2 * 0.07;
+      nMid = -dir * (24 + Math.abs(h3) * 22);
+      startLen = L * (isMerge ? 0.18 : 0.28);
+      endLen = L * (isMerge ? 0.28 : 0.18);
+      midTiltRad = -dir * (0.12 + Math.abs(h4) * 0.14);
+      midHandleIn = L * 0.19;
+      midHandleOut = L * 0.17;
+    } else if (archetype === 1) {
+      // 1: Early Surge Arch — lifts swiftly into a lofty sculptural suspension arch, then glides level
+      tMid = (isMerge ? 0.62 : 0.37) + h2 * 0.06;
+      nMid = dir * (26 + Math.abs(h3) * 24);
+      startTanX = ux * 0.65 + hx * 0.35;
+      startTanY = uy * 0.85;
+      startLen = L * 0.2;
+      endLen = L * 0.28;
+      midTiltRad = dir * (0.14 + Math.abs(h4) * 0.12);
+      midHandleIn = L * 0.17;
+      midHandleOut = L * 0.22;
+    } else if (archetype === 2) {
+      // 2: Sinuous Double-Wave — calligraphic double inflection like organic river/vine motion
+      tMid = 0.49 + h2 * 0.08;
+      nMid = h3 * 18;
+      startTanX = hx;
+      startTanY = -awaySign * 0.24;
+      startLen = L * 0.24;
+      endTanX = hx;
+      endTanY = -awaySign * 0.2;
+      endLen = L * 0.24;
+      midTiltRad = (h4 >= 0 ? 1 : -1) * (0.34 + Math.abs(h5) * 0.14);
+      midHandleIn = L * 0.17;
+      midHandleOut = L * 0.17;
+    } else if (archetype === 3) {
+      // 3: Taut Sculptural Whip — sleek, fast diagonal ribbon with tight crisp shoulder
+      tMid = 0.46 + h2 * 0.1;
+      nMid = (h3 >= 0 ? 1 : -1) * (10 + Math.abs(h4) * 12);
+      startTanX = ux * 0.72 + hx * 0.28;
+      startTanY = uy * 0.72;
+      startLen = L * 0.18;
+      endTanX = ux * 0.72 + hx * 0.28;
+      endTanY = uy * 0.72;
+      endLen = L * 0.18;
+      midTiltRad = h5 * 0.1;
+      midHandleIn = L * 0.15;
+      midHandleOut = L * 0.15;
+    } else {
+      // 4: Counter-Dip Sweeping Cradle — subtle calligraphic counter-dip wind-up before sweeping wide
+      tMid = 0.55 + h2 * 0.07;
+      nMid = -dir * (14 + Math.abs(h3) * 18);
+      startTanX = hx * 0.92;
+      startTanY = -awaySign * (0.32 + Math.abs(h4) * 0.14);
+      startLen = L * 0.25;
+      endTanX = hx;
+      endTanY = awaySign * 0.12;
+      endLen = L * 0.24;
+      midTiltRad = -dir * 0.18;
+      midHandleIn = L * 0.2;
+      midHandleOut = L * 0.19;
+    }
+
+    // Normalize tangents and blend smoothly toward straight chord tangent as cable pulls taut!
+    const sNorm = Math.max(1e-4, Math.hypot(startTanX, startTanY));
+    const stx = (startTanX / sNorm) * curveFlatten + ux * (1 - curveFlatten);
+    const sty = (startTanY / sNorm) * curveFlatten + uy * (1 - curveFlatten);
+
+    const eNorm = Math.max(1e-4, Math.hypot(endTanX, endTanY));
+    const etx = (endTanX / eNorm) * curveFlatten + ux * (1 - curveFlatten);
+    const ety = (endTanY / eNorm) * curveFlatten + uy * (1 - curveFlatten);
+
+    const effTilt = midTiltRad * curveFlatten;
+    const tmx = ux * Math.cos(effTilt) - uy * Math.sin(effTilt);
+    const tmy = ux * Math.sin(effTilt) + uy * Math.cos(effTilt);
+
+    const mx = x0 + rx * tMid + nx * (nMid * curveFlatten + twang) + sagDirX * extraSag;
+    const my = y0 + ry * tMid + ny * (nMid * curveFlatten + twang) + sagDirY * extraSag;
+
+    const effStartLen = startLen * (0.62 + 0.38 * curveFlatten);
+    const effEndLen = endLen * (0.62 + 0.38 * curveFlatten);
+    const effMidIn = midHandleIn * (0.65 + 0.35 * curveFlatten);
+    const effMidOut = midHandleOut * (0.65 + 0.35 * curveFlatten);
+
+    s1 = {
+      x0,
+      y0,
+      cx1: x0 + stx * effStartLen + nx * twang * 0.35,
+      cy1: y0 + sty * effStartLen + ny * twang * 0.35,
+      cx2: mx - tmx * effMidIn,
+      cy2: my - tmy * effMidIn,
+      x1: mx,
+      y1: my,
+    };
+    s2 = {
+      x0: mx,
+      y0: my,
+      cx1: mx + tmx * effMidOut,
+      cy1: my + tmy * effMidOut,
+      cx2: x1 - etx * effEndLen - nx * twang * 0.3,
+      cy2: y1 - ety * effEndLen - ny * twang * 0.3,
+      x1,
+      y1,
+    };
+  }
+
+  const mainPath =
+    `M ${s1.x0.toFixed(1)} ${s1.y0.toFixed(1)} ` +
+    `C ${s1.cx1.toFixed(1)} ${s1.cy1.toFixed(1)}, ${s1.cx2.toFixed(1)} ${s1.cy2.toFixed(1)}, ${s1.x1.toFixed(1)} ${s1.y1.toFixed(1)} ` +
+    `C ${s2.cx1.toFixed(1)} ${s2.cy1.toFixed(1)}, ${s2.cx2.toFixed(1)} ${s2.cy2.toFixed(1)}, ${s2.x1.toFixed(1)} ${s2.y1.toFixed(1)}`;
+
+  // Varied companion filament patterns per edge (braided helix / eccentric overtone / twin asymmetric strands)
+  const filaments: ArtisticEdgeGeom['filaments'] = [];
+  const filamentStyle = Math.floor(((h4 + 1) * 0.5) * 3) % 3;
+  const tighten = 1 - taut * 0.64;
+  const slackExpand = 1 + slack * 0.35;
+  const samples = 8;
+
+  const sampleFilament = (
+    offsetAt: (u: number) => number,
+    width: number,
+    opacityFactor: number
+  ) => {
+    const pts: Array<{ x: number; y: number }> = [];
+    for (let i = 0; i <= samples; i++) {
+      const u = i / samples;
+      const pt = evalSpline2(s1, s2, u);
+      const env = Math.sin(Math.PI * u); // Zero at endpoints so filaments emerge cleanly from orbs
+      const off = offsetAt(u) * env * tighten * slackExpand + twang * 1.35 * env;
+      // Local curve normal (-ty, tx)
+      pts.push({ x: pt.x - pt.ty * off, y: pt.y + pt.tx * off });
+    }
+    filaments.push({ d: pointsToSmoothPath(pts), width, opacityFactor });
+  };
+
+  const baseAmp = sameLane ? 6.5 : 10.5;
+  const sign = h2 >= 0 ? 1 : -1;
+
+  if (filamentStyle === 0) {
+    // Style 0: Braided double-helix steel weave crossing the core 1.5–2.2 times
+    const cycles = 1.4 + Math.abs(h5) * 0.9;
+    const phase = h3 * Math.PI;
+    sampleFilament(
+      (u) => sign * baseAmp * Math.sin(u * Math.PI * 2 * cycles + phase),
+      1.05,
+      1.0
+    );
+  } else if (filamentStyle === 1) {
+    // Style 1: Eccentric harmonic hairline drifting gracefully along one side of the curve belly
+    const drift = sign * (baseAmp * (1.1 + Math.abs(h3) * 0.65));
+    sampleFilament((u) => drift * (0.65 + 0.35 * Math.sin(u * Math.PI * 1.5 + h5)), 0.95, 0.88);
+  } else {
+    // Style 2: Twin asymmetric delicate strands (counter-woven)
+    const c1 = 1.1 + Math.abs(h3) * 0.6;
+    sampleFilament(
+      (u) => sign * (baseAmp * 0.9) * Math.sin(u * Math.PI * 2 * c1 + h5),
+      0.9,
+      0.95
+    );
+    sampleFilament(
+      (u) => -sign * (baseAmp * 1.15) * (0.5 + 0.5 * Math.cos(u * Math.PI * 1.4 - h2)),
+      0.75,
+      0.65
+    );
+  }
+
+  // Delicate tapered organic micro-tendrils on branch edges (0–2 fine temporal wisps sprouting off curve)
+  const tendrils: ArtisticEdgeGeom['tendrils'] = [];
+  if (edgeType !== 'mainline' && L > 130) {
+    const tendrilCount = h5 > 0.32 ? 2 : h5 > -0.42 ? 1 : 0;
+    for (let k = 0; k < tendrilCount; k++) {
+      const th1 = hashUnit(`${artSeed}:t1:${k}:${edgeId}`);
+      const th2 = hashUnit(`${artSeed}:t2:${k}:${edgeId}`);
+      const th3 = hashUnit(`${artSeed}:t3:${k}:${edgeId}`);
+      const tPos = k === 0 ? 0.28 + ((th1 + 1) * 0.5) * 0.28 : 0.54 + ((th1 + 1) * 0.5) * 0.22;
+      const origin = evalSpline2(s1, s2, tPos);
+
+      const tLen = (26 + ((th2 + 1) * 0.5) * 32) * (0.85 + 0.15 * curveFlatten);
+      const curlSign = th3 >= 0 ? 1 : -1;
+      const curlAmt = (11 + Math.abs(th1) * 14) * curlSign * (0.75 + 0.25 * curveFlatten);
+
+      // Sprouts smoothly along curve tangent, then gently curls away along local normal
+      const lnx = -origin.ty;
+      const lny = origin.tx;
+      const ctrlX = origin.x + origin.tx * (tLen * 0.52) + lnx * (curlAmt * 0.28);
+      const ctrlY = origin.y + origin.ty * (tLen * 0.52) + lny * (curlAmt * 0.28);
+      const tipX = origin.x + origin.tx * tLen + lnx * (curlAmt + twang * 0.65);
+      const tipY = origin.y + origin.ty * tLen + lny * (curlAmt + twang * 0.65);
+
+      tendrils.push({
+        d: `M ${origin.x.toFixed(1)} ${origin.y.toFixed(1)} Q ${ctrlX.toFixed(1)} ${ctrlY.toFixed(1)}, ${tipX.toFixed(1)} ${tipY.toFixed(1)}`,
+        tipX,
+        tipY,
+        opacity: 0.34 + ((th2 + 1) * 0.5) * 0.2,
+      });
+    }
+  }
+
+  return { mainPath, filaments, tendrils };
+}
+
 const ROLE_KEYS: Record<TimelineNode['topology_role'], I18nKey> = {
   origin: 'role_origin',
   continuation: 'role_continuation',
@@ -115,6 +481,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [focusedBranch, setFocusedBranch] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
+  const [artSeed, setArtSeed] = useState(7);
   const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
   const [springState, setSpringState] = useState<Record<string, SpringBody>>({});
   const [edgeStressState, setEdgeStressState] = useState<Record<string, EdgeLiveStress>>({});
@@ -174,8 +541,8 @@ export const MarvelTimelineView: React.FC<Props> = ({
 
     const getLaneY = (laneIdx: number, branchName = ''): number => {
       if (laneIdx === 0) return mainY;
-      // Subtle per-branch vertical asymmetry (±12px) so upper & lower tracks feel organic rather than mirrored CAD rails
-      const microY = Math.round(hashUnit(`lane:${branchName}:${laneIdx}`) * 12);
+      // Organic per-branch vertical asymmetry (±14px) driven by artSeed so upper & lower tracks never feel mirrored
+      const microY = Math.round(hashUnit(`${artSeed}:lane:${branchName}:${laneIdx}`) * 14);
       if (laneIdx % 2 === 1) {
         const tier = (laneIdx + 1) / 2;
         return mainY - tier * LANE_BAND + microY;
@@ -194,15 +561,15 @@ export const MarvelTimelineView: React.FC<Props> = ({
       const dup = slotUsed.get(key) || 0;
       slotUsed.set(key, dup + 1);
 
-      // Subtle phase rhythm offset on non-origin nodes breaks mechanical vertical column alignment
+      // Organic phase rhythm offset on non-origin nodes breaks mechanical column alignment
       const xJitter =
         node.step === 0
           ? 0
-          : Math.round(hashUnit(`x:${node.id}`) * (node.lane_index === 0 ? 12 : 24));
+          : Math.round(hashUnit(`${artSeed}:x:${node.id}`) * (node.lane_index === 0 ? 15 : 28));
       const yJitter =
         node.lane_index === 0
-          ? Math.round(hashUnit(`ym:${node.id}`) * 5)
-          : Math.round(hashUnit(`yb:${node.id}`) * 11);
+          ? Math.round(hashUnit(`${artSeed}:ym:${node.id}`) * 6)
+          : Math.round(hashUnit(`${artSeed}:yb:${node.id}`) * 14);
 
       const x = PAD_LEFT + node.step * STEP_GAP + dup * 88 + xJitter;
       const y = getLaneY(node.lane_index, node.branch) + yJitter;
@@ -226,7 +593,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
       width: PAD_LEFT + (totalSteps - 1) * STEP_GAP + CARD_W / 2 + 140,
       height: deepestY + bottomExtra,
     };
-  }, [timeline]);
+  }, [timeline, artSeed]);
 
   // Rest-state edge geometry for true anisotropic cable tension & per-node edge lookup
   const { restEdges, restEdgesByNode } = useMemo(() => {
@@ -752,6 +1119,21 @@ export const MarvelTimelineView: React.FC<Props> = ({
             {t('timelineDragHint')}
           </span>
 
+          <button
+            type="button"
+            onClick={() => setArtSeed((s) => s + 1)}
+            title={t('timelineReseedTip')}
+            className="inline-flex items-center gap-1 px-2 py-1 border text-[11px] cursor-pointer hover:brightness-125 transition-colors"
+            style={{
+              borderColor: cfg.border,
+              backgroundColor: cfg.rootBg,
+              color: cfg.textSecondary,
+            }}
+          >
+            <Sparkles className="w-3 h-3" style={{ color: cfg.accent }} />
+            <span className="hidden sm:inline">{t('timelineReseedArt')}</span>
+          </button>
+
           <div
             className="inline-flex items-center border"
             style={{ borderColor: cfg.border, backgroundColor: cfg.rootBg }}
@@ -959,7 +1341,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
               />
             </g>
 
-            {/* Asymmetric Pre-Tensioned Piano-Wire Steel Cables (per-edge anisotropic stress + true normal-axis twang!) */}
+            {/* Sculptural Procedural Piano-Wire Steel Cables (5 distinct artistic branch archetypes + varied filaments + organic micro-tendrils) */}
             {timeline.edges.map((edge) => {
               const from = livePos.get(edge.from_goal_id);
               const to = livePos.get(edge.to_goal_id);
@@ -972,70 +1354,20 @@ export const MarvelTimelineView: React.FC<Props> = ({
               const taut = Math.max(0, stressNorm);   // [0..1] positive stretch
               const slack = Math.max(0, -stressNorm); // [0..1] restrained compression relief
 
-              const rx = to.x - from.x;
-              const ry = to.y - from.y;
-              const L = Math.max(12, Math.hypot(rx, ry));
-              // True perpendicular normal vector of this edge
-              const nx = -ry / L;
-              const ny = rx / L;
-
-              const h1 = hashUnit(`c1:${edge.id}`);
-              const h2 = hashUnit(`c2:${edge.id}`);
-
-              // Distinct asymmetric Bezier geometry per topology role so branches peel & converge organically!
-              let f1 = 0.52;
-              let f2 = 0.48;
-              let yBias1 = h1 * 14;
-              let yBias2 = h2 * 14;
-
-              if (edge.edge_type === 'branch_fork') {
-                // Peels gradually off main then sweeps decisively into the branch track
-                f1 = 0.64 + h1 * 0.08;
-                f2 = 0.28 + h2 * 0.07;
-                yBias1 = (to.y - from.y) * 0.06 + h1 * 10;
-                yBias2 = -(to.y - from.y) * 0.1 + h2 * 14;
-              } else if (edge.edge_type === 'branch_merge') {
-                // Leaves branch smoothly then pulls sharply into convergence on main
-                f1 = 0.30 + h1 * 0.07;
-                f2 = 0.66 + h2 * 0.08;
-                yBias1 = (to.y - from.y) * 0.12 + h1 * 14;
-                yBias2 = -(to.y - from.y) * 0.05 + h2 * 10;
-              } else if (edge.edge_type === 'cross_branch') {
-                // Secondary multiverse fork with sweeping asymmetric inflection
-                f1 = 0.56 + h1 * 0.1;
-                f2 = 0.36 + h2 * 0.1;
-                yBias1 = h1 * 22;
-                yBias2 = h2 * 18;
-              } else {
-                // Mainline / same-branch: taut slight camber
-                f1 = 0.46 + h1 * 0.06;
-                f2 = 0.52 + h2 * 0.06;
-                yBias1 = h1 * 8;
-                yBias2 = -h1 * 6;
-              }
-
-              // Under positive tension: straightens tautly; under compression: subtle Mode A restrained relief
-              const curveFlatten = 1 - taut * 0.72;
-              const extraSag = slack * Math.max(0, -dL) * SLACK_BOW_SCALE;
-              const sagDirX = edge.edge_type === 'mainline' ? 0 : nx * (yBias1 >= 0 ? 1 : -1);
-              const sagDirY = edge.edge_type === 'mainline' ? 1 : ny * (yBias1 >= 0 ? 1 : -1);
-
-              const dxSpan = Math.max(Math.abs(to.x - from.x), 90);
-              const cp1x = from.x + dxSpan * (0.25 + (f1 - 0.25) * curveFlatten) + sagDirX * extraSag + nx * twang;
-              const cp2x = to.x - dxSpan * (0.25 + (f2 - 0.25) * curveFlatten) + sagDirX * extraSag - nx * twang * 0.85;
-              const cp1y = from.y + yBias1 * curveFlatten + sagDirY * extraSag + ny * twang;
-              const cp2y = to.y + yBias2 * curveFlatten + sagDirY * extraSag - ny * twang * 0.85;
-
-              const mainPath = `M ${from.x} ${from.y} C ${cp1x} ${cp1y}, ${cp2x} ${cp2y}, ${to.x} ${to.y}`;
-
-              // Asymmetric companion filament tightens onto core when taut, loosens slightly when relaxed
-              const braidScale = (edge.from_lane === edge.to_lane ? 5.5 : 8.5) * (1 - taut * 0.65) + slack * 2.4;
-              const braidSign = h1 >= 0 ? 1 : -1;
-              const bcp1x = cp1x + h2 * 14 * curveFlatten + nx * (braidScale * braidSign + twang * 1.45);
-              const bcp1y = cp1y + ny * (braidScale * braidSign + twang * 1.45);
-              const bcp2x = cp2x - h1 * 14 * curveFlatten - nx * (braidScale * 0.85 * braidSign + twang * 1.3);
-              const bcp2y = cp2y - ny * (braidScale * 0.85 * braidSign + twang * 1.3);
-              const braidPath = `M ${from.x} ${from.y} C ${bcp1x} ${bcp1y}, ${bcp2x} ${bcp2y}, ${to.x} ${to.y}`;
+              const geom = buildArtisticEdgeGeometry(
+                edge.id,
+                edge.edge_type,
+                edge.from_lane === edge.to_lane,
+                from.x,
+                from.y,
+                to.x,
+                to.y,
+                artSeed,
+                taut,
+                slack,
+                dL,
+                twang
+              );
 
               const strokeColor =
                 edge.edge_type === 'branch_fork'
@@ -1060,24 +1392,44 @@ export const MarvelTimelineView: React.FC<Props> = ({
                 >
                   {/* Soft vector underlay aura — brightens strictly on taut edges, dims on relaxed edges */}
                   <path
-                    d={mainPath}
+                    d={geom.mainPath}
                     fill="none"
                     stroke={taut > 0.25 ? (cfg.isLight ? strokeColor : '#ffffff') : strokeColor}
                     strokeWidth={8 + taut * 6}
                     strokeOpacity={Math.max(0.02, 0.09 + taut * 0.22 - slack * 0.06 + (isLineageActive ? 0.05 : 0))}
                     strokeLinecap="round"
                   />
-                  {/* Woven asymmetric secondary steel filament */}
-                  <path
-                    d={braidPath}
-                    fill="none"
-                    stroke={strokeColor}
-                    strokeWidth={1 + taut * 0.45}
-                    strokeOpacity={Math.max(0.14, 0.32 + taut * 0.38 - slack * 0.18)}
-                  />
+                  {/* Delicate organic micro-tendrils sprouting off branch curves */}
+                  {geom.tendrils.map((tr, ti) => (
+                    <g key={`tr-${ti}`} opacity={Math.max(0.15, tr.opacity + taut * 0.28 - slack * 0.15)}>
+                      <path
+                        d={tr.d}
+                        fill="none"
+                        stroke={strokeColor}
+                        strokeWidth={1.05}
+                        strokeLinecap="round"
+                      />
+                      <circle cx={tr.tipX} cy={tr.tipY} r={1.35} fill={strokeColor} />
+                    </g>
+                  ))}
+                  {/* Varied procedural companion filaments (braided helix / eccentric overtone / twin strands) */}
+                  {geom.filaments.map((fl, fi) => (
+                    <path
+                      key={`fl-${fi}`}
+                      d={fl.d}
+                      fill="none"
+                      stroke={strokeColor}
+                      strokeWidth={fl.width + taut * 0.4}
+                      strokeOpacity={Math.max(
+                        0.12,
+                        (0.34 + taut * 0.36 - slack * 0.16) * fl.opacityFactor
+                      )}
+                      strokeLinecap="round"
+                    />
+                  ))}
                   {/* Primary taut piano-wire steel cable */}
                   <path
-                    d={mainPath}
+                    d={geom.mainPath}
                     fill="none"
                     stroke={strokeColor}
                     strokeWidth={
@@ -1092,7 +1444,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
                   {/* White-hot metallic stress glint — appears ONLY on stretched / twanging cables */}
                   {(taut > 0.04 || Math.abs(twang) > 0.12) && (
                     <path
-                      d={mainPath}
+                      d={geom.mainPath}
                       fill="none"
                       stroke={cfg.isLight ? cfg.rootBg : '#ffffff'}
                       strokeWidth={1.1 + taut * 0.85}
@@ -1102,7 +1454,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
                   )}
                   {/* Crisp light pulse */}
                   <path
-                    d={mainPath}
+                    d={geom.mainPath}
                     fill="none"
                     stroke={cfg.isLight ? cfg.rootBg : '#ffffff'}
                     strokeWidth={isStrained || isLineageActive ? 1.8 : 1.4}
