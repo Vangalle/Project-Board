@@ -378,6 +378,37 @@ export const MarvelTimelineView: React.FC<Props> = ({
       }
     }
 
+    // Resolve final branch-level rail elevation across each branch's full [minStep, maxStep] span
+    // so multiple Goals on the SAME branch stay strictly on one clean horizontal rail (Option A),
+    // while different branches preserve rich Golden-Ratio staggered elevations!
+    const allBranchPlacements = Array.from(placements.values())
+      .filter((p) => p.side === 'upper' || p.side === 'lower')
+      .sort((a, b) => a.tier - b.tier || a.span.minStep - b.span.minStep);
+
+    const finalizedBranches: BranchPlacement[] = [];
+    for (const pl of allBranchPlacements) {
+      let needsMainCardClearance = false;
+      for (let st = pl.span.minStep; st <= pl.span.maxStep; st++) {
+        if (mainCardSideByStep.get(st) === (pl.side === 'upper' ? 'above' : 'below')) {
+          needsMainCardClearance = true;
+          break;
+        }
+      }
+      const minFromMain = needsMainCardClearance ? 204 : GOLD_LOW;
+      if (pl.distFromMain < minFromMain) pl.distFromMain = minFromMain;
+      if (pl.tier === 1 && pl.distFromMain > LANE_BAND) pl.distFromMain = LANE_BAND;
+
+      // Ensure card-safe vertical clearance against any overlapping lower-tier branch on the same side
+      for (const prev of finalizedBranches) {
+        if (prev.side === pl.side && prev.tier < pl.tier && intervalsOverlap(prev.span, pl.span)) {
+          if (pl.distFromMain < prev.distFromMain + CARD_CLEAR_STEP) {
+            pl.distFromMain = prev.distFromMain + CARD_CLEAR_STEP;
+          }
+        }
+      }
+      finalizedBranches.push(pl);
+    }
+
     const maxUpperDist = Math.max(
       LANE_BAND,
       ...Array.from(placements.values())
@@ -393,57 +424,27 @@ export const MarvelTimelineView: React.FC<Props> = ({
       return pl.side === 'upper' ? baseMainY - pl.distFromMain : baseMainY + pl.distFromMain;
     };
 
-    // Place nodes sorted by tier (main -> tier 1 -> tier 2) so higher tiers cleanly respect lower-tier card bounds
-    const sortedNodes = [...timeline.nodes].sort((a, b) => {
-      const ta = placements.get(a.branch)?.tier ?? 0;
-      const tb = placements.get(b.branch)?.tier ?? 0;
-      if (ta !== tb) return ta - tb;
-      return a.step - b.step;
-    });
-
-    const placedDistBySideStep = new Map<string, number>(); // `${side}:${step}` -> max distFromMain placed so far
     let minContentY = baseMainY - 40;
     let maxContentY = baseMainY + 40;
 
-    for (const node of sortedNodes) {
+    for (const node of timeline.nodes) {
       const pl = placements.get(node.branch);
       const side = pl?.side || (node.lane_index === 0 ? 'main' : node.lane_index % 2 === 1 ? 'upper' : 'lower');
-      const tier = pl?.tier ?? 0;
 
       const key = `${node.step}:${node.branch}`;
       const dup = slotUsed.get(key) || 0;
       slotUsed.set(key, dup + 1);
 
-      // Mainline stays completely level & steady (zero jitter); only branches stagger
+      // Mainline stays completely level & steady; branches keep exact horizontal rail per branch (zero node yJitter)
       let x = PAD_LEFT + node.step * STEP_GAP + dup * 88;
       let y = baseMainY;
       let cardAbove = mainCardSideByStep.get(node.step) === 'above';
 
       if (side === 'upper' || side === 'lower') {
         cardAbove = side === 'upper';
-        const xJitter = Math.round(hashUnit(`${artSeed}:x:${node.id}`) * 30);
-        const yRange = tier === 1 && (pl?.tierCount || 1) === 1 ? 22 : 12;
-        const yJitter = Math.round(hashUnit(`${artSeed}:yb:${node.id}`) * yRange);
+        const xJitter = Math.round(hashUnit(`${artSeed}:x:${node.id}`) * 26);
         x += xJitter;
-
-        let dist = (pl?.distFromMain ?? LANE_BAND) + yJitter;
-
-        // Enforce clearance from main spine & any same-side mainline card at this step
-        const mainCardOnSameSide =
-          mainCardSideByStep.get(node.step) === (side === 'upper' ? 'above' : 'below');
-        const minFromMain = mainCardOnSameSide ? 204 : GOLD_LOW;
-        if (dist < minFromMain) dist = minFromMain;
-        // Tier 1 stays strictly inside the Golden Ratio ceiling [145..235px] so no node ever soars too high
-        if (tier === 1 && dist > LANE_BAND) dist = LANE_BAND;
-
-        // If a lower-tier branch node already occupies this (side, step), keep card-safe golden clearance
-        const ssKey = `${side}:${node.step}`;
-        const prevDist = placedDistBySideStep.get(ssKey);
-        if (prevDist !== undefined && dist < prevDist + CARD_CLEAR_STEP) {
-          dist = prevDist + CARD_CLEAR_STEP;
-        }
-        placedDistBySideStep.set(ssKey, Math.max(prevDist ?? 0, dist));
-
+        const dist = pl?.distFromMain ?? LANE_BAND;
         y = side === 'upper' ? baseMainY - dist : baseMainY + dist;
       }
 
