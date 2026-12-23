@@ -164,81 +164,279 @@ export const MarvelTimelineView: React.FC<Props> = ({
     return m;
   }, [timeline.branches, cfg.timelineColors]);
 
-  // Golden-Ratio staggered multiverse layout (φ = 1.618):
-  // - Mainline stays completely horizontal & unwavering (zero jitter) as the calm central axis
-  // - Branches stagger across golden harmonic elevations (STEP_GAP/φ² ≈ 145px to ~295px) with smooth symmetric arcs
+  // Golden-Ratio Side-Affinity + Interval-Packing Multiverse Layout (φ = 1.618):
+  // 1. Mainline stays dead-level & unwavering (zero jitter) as the calm horizontal axis
+  // 2. Side Affinity: sub-branches forking from a branch stay on their parent's side (never cross main needlessly)
+  // 3. Interval Packing: non-overlapping branches on the same side share Tier 1's golden elevation band [145..262px]
+  //    instead of doubling to 2× height; true simultaneous overlaps step gently via golden convergence (card-safe)
   const layout = useMemo(() => {
     const rawPos = new Map<string, { x: number; y: number; cardAbove: boolean }>();
     const slotUsed = new Map<string, number>();
 
-    const maxLane = Math.max(...timeline.branches.map((b) => b.lane_index), 0);
-    const upperTiers = Math.ceil(maxLane / 2);
-    const baseTopPad = 56 + CARD_H + STEM_LEN + 24;
-    const baseMainY = baseTopPad + upperTiers * LANE_BAND;
-
-    const lane1Steps = new Set<number>();
-    const mainCardSideByStep = new Map<number, 'above' | 'below'>();
+    // Compute occupied [minStep, maxStep] per branch & parent-branch lookup
+    const branchSpan = new Map<string, { minStep: number; maxStep: number }>();
+    const nodeBranchMap = new Map<string, string>();
     for (const n of timeline.nodes) {
-      if (n.lane_index === 1) lane1Steps.add(n.step);
-    }
-    for (const n of timeline.nodes) {
-      if (n.lane_index === 0) {
-        mainCardSideByStep.set(n.step, !lane1Steps.has(n.step) ? 'above' : 'below');
+      nodeBranchMap.set(n.id, n.branch);
+      const cur = branchSpan.get(n.branch);
+      if (!cur) {
+        branchSpan.set(n.branch, { minStep: n.step, maxStep: n.step });
+      } else {
+        if (n.step < cur.minStep) cur.minStep = n.step;
+        if (n.step > cur.maxStep) cur.maxStep = n.step;
       }
     }
 
-    // Golden-ratio staggered branch elevation:
-    // Alternates upper/lower bias around LANE_BAND (235px) between GOLD_LOW (145px) and ~292px
-    // so opposing branches naturally sit at contrasting golden elevations (never mirrored!)
-    const getBaseLaneY = (laneIdx: number, branchName = ''): number => {
-      if (laneIdx === 0) return baseMainY;
-      const isUpper = laneIdx % 2 === 1;
-      const tier = isUpper ? (laneIdx + 1) / 2 : laneIdx / 2;
-      const h = hashUnit(`${artSeed}:lane:${branchName}:${laneIdx}`); // [-1, 1]
-      // Seeded parity contrast so lane 1 & lane 2 differ visibly in height (~1:φ feel)
-      const parityFlip = (artSeed + laneIdx) % 2 === 0 ? 1 : -1;
-      const dist =
-        tier === 1
-          ? Math.round(LANE_BAND + parityFlip * 34 + h * 42)
-          : Math.round(tier * LANE_BAND + h * 46);
-      const clampedDist = Math.max(GOLD_LOW, dist);
-      return isUpper ? baseMainY - clampedDist : baseMainY + clampedDist;
+    const parentBranchOf = new Map<string, string>();
+    for (const e of timeline.edges) {
+      if (e.from_branch !== e.to_branch && e.from_branch !== 'main' && e.to_branch !== 'main') {
+        if (!parentBranchOf.has(e.to_branch)) {
+          parentBranchOf.set(e.to_branch, e.from_branch);
+        }
+      }
+    }
+
+    const intervalsOverlap = (
+      a: { minStep: number; maxStep: number },
+      b: { minStep: number; maxStep: number }
+    ): boolean => !(a.maxStep < b.minStep || a.minStep > b.maxStep);
+
+    // Step 1 & 2: Assign each non-main branch to ('upper' | 'lower') with side affinity + interval-packed tier
+    type BranchPlacement = {
+      name: string;
+      side: 'main' | 'upper' | 'lower';
+      tier: number;
+      span: { minStep: number; maxStep: number };
+      slotIndexInTier: number;
+      tierCount: number;
+      distFromMain: number;
     };
 
-    let minContentY = baseMainY - 40;
-    let maxContentY = baseMainY + 40;
+    const placements = new Map<string, BranchPlacement>();
+    placements.set('main', {
+      name: 'main',
+      side: 'main',
+      tier: 0,
+      span: branchSpan.get('main') || { minStep: 0, maxStep: timeline.max_step },
+      slotIndexInTier: 0,
+      tierCount: 1,
+      distFromMain: 0,
+    });
 
-    for (const node of timeline.nodes) {
-      const key = `${node.step}:${node.lane_index}`;
-      const dup = slotUsed.get(key) || 0;
-      slotUsed.set(key, dup + 1);
+    const sideTierBranches: Record<'upper' | 'lower', Map<number, BranchPlacement[]>> = {
+      upper: new Map(),
+      lower: new Map(),
+    };
+    const sideTotalCount: Record<'upper' | 'lower', number> = { upper: 0, lower: 0 };
 
-      // Mainline stays dead-level and steady (no drift/wobble); only branches stagger organically
-      let x = PAD_LEFT + node.step * STEP_GAP + dup * 88;
-      let y = baseMainY;
+    const countOverlapsOnSide = (
+      side: 'upper' | 'lower',
+      span: { minStep: number; maxStep: number }
+    ): number => {
+      let c = 0;
+      sideTierBranches[side].forEach((list) => {
+        for (const item of list) {
+          if (intervalsOverlap(item.span, span)) c++;
+        }
+      });
+      return c;
+    };
 
-      if (node.lane_index > 0) {
-        const xJitter = Math.round(hashUnit(`${artSeed}:x:${node.id}`) * 34);
-        const yJitter = Math.round(hashUnit(`${artSeed}:yb:${node.id}`) * 38);
-        x += xJitter;
-        y = getBaseLaneY(node.lane_index, node.branch) + yJitter;
+    const nonMainBranches = [...timeline.branches]
+      .filter((b) => !b.is_main)
+      .sort((a, b) => a.lane_index - b.lane_index);
 
-        // Enforce golden minimum clearance from main spine & any same-side mainline card at this step
-        const isUpper = node.lane_index % 2 === 1;
-        const mainCardOnSameSide =
-          mainCardSideByStep.get(node.step) === (isUpper ? 'above' : 'below');
-        const minClearance = mainCardOnSameSide ? 204 : GOLD_LOW;
-        if (isUpper && y > baseMainY - minClearance) {
-          y = baseMainY - minClearance;
-        } else if (!isUpper && y < baseMainY + minClearance) {
-          y = baseMainY + minClearance;
+    for (const br of nonMainBranches) {
+      const span = branchSpan.get(br.name) || { minStep: 1, maxStep: 1 };
+      let side: 'upper' | 'lower';
+
+      // Side Affinity: inherit non-main parent branch's side if already placed
+      const pName = parentBranchOf.get(br.name);
+      const pPlaced = pName ? placements.get(pName) : undefined;
+      if (pPlaced && (pPlaced.side === 'upper' || pPlaced.side === 'lower')) {
+        side = pPlaced.side;
+      } else {
+        // Choose whichever side has fewer overlapping intervals at this span (tie-break by total count, upper first)
+        const upOv = countOverlapsOnSide('upper', span);
+        const dnOv = countOverlapsOnSide('lower', span);
+        if (upOv !== dnOv) {
+          side = upOv < dnOv ? 'upper' : 'lower';
+        } else {
+          side = sideTotalCount.upper <= sideTotalCount.lower ? 'upper' : 'lower';
         }
       }
 
-      const cardAbove =
-        node.lane_index === 0
-          ? !lane1Steps.has(node.step)
-          : node.lane_index % 2 === 1;
+      // Greedy interval packing into lowest available tier (tier 1, 2, 3...)
+      let tier = 1;
+      while (true) {
+        const list = sideTierBranches[side].get(tier) || [];
+        const clash = list.some((other) => intervalsOverlap(other.span, span));
+        if (!clash) break;
+        tier++;
+      }
+
+      const list = sideTierBranches[side].get(tier) || [];
+      const pl: BranchPlacement = {
+        name: br.name,
+        side,
+        tier,
+        span,
+        slotIndexInTier: list.length,
+        tierCount: list.length + 1,
+        distFromMain: LANE_BAND,
+      };
+      list.push(pl);
+      sideTierBranches[side].set(tier, list);
+      sideTotalCount[side]++;
+      placements.set(br.name, pl);
+    }
+
+    // Step 3: Compute golden-ratio staggered elevations per (side, tier) with guaranteed label separation
+    const CARD_CLEAR_STEP = CARD_H + STEM_LEN + 24; // 198px minimum vertical clearance between overlapping tiers
+    (['upper', 'lower'] as const).forEach((side) => {
+      const tiersMap = sideTierBranches[side];
+      const maxTierOnSide = Math.max(0, ...Array.from(tiersMap.keys()));
+
+      tiersMap.forEach((list, tier) => {
+        const count = list.length;
+        // Sort co-tier branches by their step order so staggered elevations flow naturally left-to-right
+        const ordered = [...list].sort((a, b) => a.span.minStep - b.span.minStep);
+
+        ordered.forEach((pl, idx) => {
+          pl.slotIndexInTier = idx;
+          pl.tierCount = count;
+          const h = hashUnit(`${artSeed}:lane:${pl.name}:${tier}`); // [-1, 1]
+
+          if (tier === 1) {
+            if (maxTierOnSide >= 2) {
+              // Tuck Tier 1 smoothly into [156..218px] so Tier 2 stays compact (< STEP_GAP) without doubling!
+              if (count === 1) {
+                pl.distFromMain = Math.round(186 + h * 20);
+              } else {
+                // Distribute non-overlapping co-tier branches with >= 50px label spacing
+                const flip = (artSeed + (side === 'lower' ? 1 : 0)) % 2 === 0;
+                const frac = count === 1 ? 0.5 : (flip ? count - 1 - idx : idx) / (count - 1);
+                pl.distFromMain = Math.round(156 + frac * 62 + h * 8);
+              }
+            } else if (count === 1) {
+              // Single Tier 1 branch on this side: classic Golden Ratio band with opposite-side contrast
+              const sideBias = (artSeed + (side === 'upper' ? 0 : 1)) % 2 === 0 ? 18 : -22;
+              pl.distFromMain = Math.round(LANE_BAND + sideBias + h * 26);
+            } else {
+              // Multiple non-overlapping branches sharing Tier 1: spread across golden band [158..258px]
+              // Ensures rich 参差美感 AND >= 52px vertical spacing for left-side branch labels!
+              const flip = (artSeed + (side === 'lower' ? 1 : 0)) % 2 === 0;
+              const frac = (flip ? count - 1 - idx : idx) / (count - 1);
+              pl.distFromMain = Math.round(158 + frac * 98 + h * 10);
+            }
+          } else {
+            // Genuine simultaneous Tier 2+: Golden-converged card-safe increment (never 2× doubling!)
+            const baseTierDist = 172 + (tier - 1) * CARD_CLEAR_STEP;
+            const spread = count > 1 ? ((idx / (count - 1)) - 0.5) * 44 : 0;
+            pl.distFromMain = Math.round(baseTierDist + spread + h * 14);
+          }
+
+          pl.distFromMain = Math.max(GOLD_LOW, pl.distFromMain);
+        });
+
+        // Guarantee >= 44px separation between left-side labels of co-tier branches
+        if (ordered.length > 1) {
+          const byDist = [...ordered].sort((a, b) => a.distFromMain - b.distFromMain);
+          for (let i = 1; i < byDist.length; i++) {
+            if (byDist[i].distFromMain - byDist[i - 1].distFromMain < 46) {
+              byDist[i].distFromMain = byDist[i - 1].distFromMain + 46;
+            }
+          }
+        }
+      });
+    });
+
+    // Determine which steps have upper vs lower branches so main cards always pick the open side
+    const upperSteps = new Set<number>();
+    const lowerSteps = new Set<number>();
+    for (const n of timeline.nodes) {
+      const pl = placements.get(n.branch);
+      if (pl?.side === 'upper') upperSteps.add(n.step);
+      if (pl?.side === 'lower') lowerSteps.add(n.step);
+    }
+
+    const mainCardSideByStep = new Map<number, 'above' | 'below'>();
+    for (const n of timeline.nodes) {
+      if (n.lane_index === 0) {
+        const hasUp = upperSteps.has(n.step);
+        const hasDn = lowerSteps.has(n.step);
+        // Prefer open side: if only lower branch exists at this step, put main card ABOVE; else below when upper exists
+        const above = !hasUp ? true : !hasDn ? false : false;
+        mainCardSideByStep.set(n.step, above ? 'above' : 'below');
+      }
+    }
+
+    const maxUpperDist = Math.max(
+      LANE_BAND,
+      ...Array.from(placements.values())
+        .filter((p) => p.side === 'upper')
+        .map((p) => p.distFromMain)
+    );
+    const baseMainY = 64 + CARD_H + STEM_LEN + maxUpperDist;
+
+    const getBaseBranchY = (branchName: string, laneIdx: number): number => {
+      if (laneIdx === 0 || branchName === 'main') return baseMainY;
+      const pl = placements.get(branchName);
+      if (!pl) return laneIdx % 2 === 1 ? baseMainY - LANE_BAND : baseMainY + LANE_BAND;
+      return pl.side === 'upper' ? baseMainY - pl.distFromMain : baseMainY + pl.distFromMain;
+    };
+
+    // Place nodes sorted by tier (main -> tier 1 -> tier 2) so higher tiers cleanly respect lower-tier card bounds
+    const sortedNodes = [...timeline.nodes].sort((a, b) => {
+      const ta = placements.get(a.branch)?.tier ?? 0;
+      const tb = placements.get(b.branch)?.tier ?? 0;
+      if (ta !== tb) return ta - tb;
+      return a.step - b.step;
+    });
+
+    const placedDistBySideStep = new Map<string, number>(); // `${side}:${step}` -> max distFromMain placed so far
+    let minContentY = baseMainY - 40;
+    let maxContentY = baseMainY + 40;
+
+    for (const node of sortedNodes) {
+      const pl = placements.get(node.branch);
+      const side = pl?.side || (node.lane_index === 0 ? 'main' : node.lane_index % 2 === 1 ? 'upper' : 'lower');
+      const tier = pl?.tier ?? 0;
+
+      const key = `${node.step}:${node.branch}`;
+      const dup = slotUsed.get(key) || 0;
+      slotUsed.set(key, dup + 1);
+
+      // Mainline stays completely level & steady (zero jitter); only branches stagger
+      let x = PAD_LEFT + node.step * STEP_GAP + dup * 88;
+      let y = baseMainY;
+      let cardAbove = mainCardSideByStep.get(node.step) === 'above';
+
+      if (side === 'upper' || side === 'lower') {
+        cardAbove = side === 'upper';
+        const xJitter = Math.round(hashUnit(`${artSeed}:x:${node.id}`) * 30);
+        const yRange = tier === 1 && (pl?.tierCount || 1) === 1 ? 30 : 18;
+        const yJitter = Math.round(hashUnit(`${artSeed}:yb:${node.id}`) * yRange);
+        x += xJitter;
+
+        let dist = (pl?.distFromMain ?? LANE_BAND) + yJitter;
+
+        // Enforce clearance from main spine & any same-side mainline card at this step
+        const mainCardOnSameSide =
+          mainCardSideByStep.get(node.step) === (side === 'upper' ? 'above' : 'below');
+        const minFromMain = mainCardOnSameSide ? 204 : GOLD_LOW;
+        if (dist < minFromMain) dist = minFromMain;
+
+        // If a lower-tier branch node already occupies this (side, step), keep card-safe golden clearance
+        const ssKey = `${side}:${node.step}`;
+        const prevDist = placedDistBySideStep.get(ssKey);
+        if (prevDist !== undefined && dist < prevDist + CARD_CLEAR_STEP) {
+          dist = prevDist + CARD_CLEAR_STEP;
+        }
+        placedDistBySideStep.set(ssKey, Math.max(prevDist ?? 0, dist));
+
+        y = side === 'upper' ? baseMainY - dist : baseMainY + dist;
+      }
 
       rawPos.set(node.id, { x, y, cardAbove });
 
@@ -248,7 +446,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
       if (bottomEdge > maxContentY) maxContentY = bottomEdge;
     }
 
-    // Shift entire vertical frame dynamically so no staggered card ever clips at top or bottom
+    // Uniform vertical shift so topmost card sits cleanly below the phase headers with zero clipping
     const desiredTop = 64;
     const yShift = desiredTop - minContentY;
     const mainY = baseMainY + yShift;
@@ -259,7 +457,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
     });
 
     const getLaneY = (laneIdx: number, branchName = ''): number => {
-      return getBaseLaneY(laneIdx, branchName) + yShift;
+      return getBaseBranchY(branchName, laneIdx) + yShift;
     };
 
     const totalSteps = Math.max(timeline.max_step + 1, 3);
