@@ -76,8 +76,8 @@ const DICT = {
     noGoalsTitle: '当前尚无分目标节点',
     noGoalsDesc: '创建分目标并设置前置继承关系，即可自动绘制分支与汇合时间线',
     createFirstGoal: '创建第一个分目标',
-    timelineReplay: '演化回放',
-    timelinePlaying: '演化中...',
+    timelineResetNodes: '重置节点位置',
+    timelineDragHint: '拖动节点可微调曲线位置 · 双击光球归位',
     timelineBranchTip: '点击聚焦/取消聚焦该时间线分支',
 
     // Tree
@@ -401,8 +401,8 @@ const DICT = {
     noGoalsTitle: 'No Sub-Goals Yet',
     noGoalsDesc: 'Create sub-goals with inherits_from links to render the branching & merging timeline.',
     createFirstGoal: 'Create First Sub-Goal',
-    timelineReplay: 'REPLAY',
-    timelinePlaying: 'PLAYING...',
+    timelineResetNodes: 'RESET POSITIONS',
+    timelineDragHint: 'Drag nodes to gently bend curves · Double-click orb to snap back',
     timelineBranchTip: 'Click to spotlight / unfocus this timeline branch',
 
     // Tree
