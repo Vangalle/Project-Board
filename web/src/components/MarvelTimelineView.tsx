@@ -24,13 +24,6 @@ interface Props {
   onCreateTask: (goalId: string) => void;
 }
 
-interface RippleBurst {
-  id: string;
-  x: number;
-  y: number;
-  color: string;
-}
-
 interface SpringBody {
   dx: number;
   dy: number;
@@ -38,23 +31,38 @@ interface SpringBody {
   vy: number;
 }
 
-const STEP_GAP = 340;
-const PAD_LEFT = 210;
-const LANE_BAND = 212;
+interface WireTwang {
+  amp: number; // Transverse high-frequency vibration amplitude in px (wire-only, never jelly on card)
+  phase: number;
+}
+
+const STEP_GAP = 344;
+const PAD_LEFT = 212;
+const LANE_BAND = 214;
 const CARD_W = 248;
 const CARD_H = 148;
 const STEM_LEN = 26;
 
-// Steel-cable tension physics constants (high stiffness, taut metallic recoil, coupled neighbors)
-const MAX_PULL_X = 96;
-const MAX_PULL_Y = 78;
-const K_ANCHOR = 460; // Taut steel anchor spring stiffness
-const K_COUPLE = 62;  // Cable tension transmitted to directly connected neighbor nodes
-const DAMPING = 13.8; // Crisp underdamped metallic twang (~2.5 taut rebounds, settles in ~0.55s)
+// High-tension steel-cable physics: short heavy pull, crisp near-critical snap-back (~2% overshoot, zero jelly!)
+const MAX_PULL_X = 34;
+const MAX_PULL_Y = 26;
+const K_ANCHOR = 1380; // Very stiff steel anchor (omega_0 ≈ 37.1 rad/s)
+const K_COUPLE = 95;   // Mechanical tension transmitted subtly (~2-4px) to directly linked nodes
+const DAMPING = 57.5;  // Damping ratio zeta ≈ 0.77 -> razor-sharp 160ms snap-back, virtually zero wobble
 
 function steelPullCurve(raw: number, limit: number): number {
-  // Progressive resistance like stretching a taut steel wire
-  return Math.tanh(raw / (limit * 1.15)) * limit;
+  // Stiff progressive resistance right from the first pixel
+  return Math.tanh(raw / (limit * 1.45)) * limit;
+}
+
+/** Deterministic small signed hash in [-1, 1] for breaking mechanical symmetry cleanly */
+function hashUnit(key: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) % 1000) / 500 - 1;
 }
 
 const ROLE_KEYS: Record<TimelineNode['topology_role'], I18nKey> = {
@@ -78,13 +86,13 @@ export const MarvelTimelineView: React.FC<Props> = ({
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [focusedBranch, setFocusedBranch] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
-  const [ripples, setRipples] = useState<RippleBurst[]>([]);
   const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
-  // Render snapshot of spring physics positions (only updates while dragging or vibrating -> 0% idle CPU)
   const [springState, setSpringState] = useState<Record<string, SpringBody>>({});
+  const [wireTwangs, setWireTwangs] = useState<Record<string, number>>({});
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const bodiesRef = useRef<Map<string, SpringBody>>(new Map());
+  const twangsRef = useRef<Map<string, WireTwang>>(new Map());
   const simRafRef = useRef<number | null>(null);
   const lastFrameRef = useRef<number>(0);
   const suppressClickRef = useRef<boolean>(false);
@@ -122,18 +130,25 @@ export const MarvelTimelineView: React.FC<Props> = ({
     return m;
   }, [timeline.branches, cfg.timelineColors]);
 
-  // Adjacency list for transmitting real steel-cable tension to connected neighbors
-  const adjacency = useMemo(() => {
+  // Adjacency for coupled cable tension & edge lookup for wire twang
+  const { adjacency, edgesByNode } = useMemo(() => {
     const adj = new Map<string, string[]>();
-    for (const n of timeline.nodes) adj.set(n.id, []);
+    const byNode = new Map<string, string[]>();
+    for (const n of timeline.nodes) {
+      adj.set(n.id, []);
+      byNode.set(n.id, []);
+    }
     for (const e of timeline.edges) {
       adj.get(e.from_goal_id)?.push(e.to_goal_id);
       adj.get(e.to_goal_id)?.push(e.from_goal_id);
+      byNode.get(e.from_goal_id)?.push(e.id);
+      byNode.get(e.to_goal_id)?.push(e.id);
     }
-    return adj;
+    return { adjacency: adj, edgesByNode: byNode };
   }, [timeline.nodes, timeline.edges]);
 
-  // Canonical layout coordinates
+  // Organic non-uniform multiverse track layout:
+  // Keeps collision-free tracks while introducing subtle deterministic asymmetry so arcs aren't rigidly identical
   const layout = useMemo(() => {
     const pos = new Map<string, { x: number; y: number; cardAbove: boolean }>();
     const slotUsed = new Map<string, number>();
@@ -141,17 +156,19 @@ export const MarvelTimelineView: React.FC<Props> = ({
     const maxLane = Math.max(...timeline.branches.map((b) => b.lane_index), 0);
     const upperTiers = Math.ceil(maxLane / 2);
     const lowerTiers = Math.floor(maxLane / 2);
-    const topPad = 48 + CARD_H + STEM_LEN + 18;
+    const topPad = 52 + CARD_H + STEM_LEN + 20;
     const mainY = topPad + upperTiers * LANE_BAND;
 
-    const getLaneY = (laneIdx: number): number => {
+    const getLaneY = (laneIdx: number, branchName = ''): number => {
       if (laneIdx === 0) return mainY;
+      // Subtle per-branch vertical asymmetry (±12px) so upper & lower tracks feel organic rather than mirrored CAD rails
+      const microY = Math.round(hashUnit(`lane:${branchName}:${laneIdx}`) * 12);
       if (laneIdx % 2 === 1) {
         const tier = (laneIdx + 1) / 2;
-        return mainY - tier * LANE_BAND;
+        return mainY - tier * LANE_BAND + microY;
       }
       const tier = laneIdx / 2;
-      return mainY + tier * LANE_BAND;
+      return mainY + tier * LANE_BAND + microY;
     };
 
     const lane1Steps = new Set<number>();
@@ -164,8 +181,18 @@ export const MarvelTimelineView: React.FC<Props> = ({
       const dup = slotUsed.get(key) || 0;
       slotUsed.set(key, dup + 1);
 
-      const x = PAD_LEFT + node.step * STEP_GAP + dup * 86;
-      const y = getLaneY(node.lane_index);
+      // Subtle phase rhythm offset on non-origin nodes breaks mechanical vertical column alignment
+      const xJitter =
+        node.step === 0
+          ? 0
+          : Math.round(hashUnit(`x:${node.id}`) * (node.lane_index === 0 ? 12 : 24));
+      const yJitter =
+        node.lane_index === 0
+          ? Math.round(hashUnit(`ym:${node.id}`) * 5)
+          : Math.round(hashUnit(`yb:${node.id}`) * 11);
+
+      const x = PAD_LEFT + node.step * STEP_GAP + dup * 88 + xJitter;
+      const y = getLaneY(node.lane_index, node.branch) + yJitter;
       const cardAbove =
         node.lane_index === 0
           ? !lane1Steps.has(node.step)
@@ -176,14 +203,14 @@ export const MarvelTimelineView: React.FC<Props> = ({
 
     const totalSteps = Math.max(timeline.max_step + 1, 3);
     const deepestY = mainY + lowerTiers * LANE_BAND;
-    const bottomExtra = lowerTiers > 0 || lane1Steps.size > 0 ? STEM_LEN + CARD_H + 54 : 110;
+    const bottomExtra = lowerTiers > 0 || lane1Steps.size > 0 ? STEM_LEN + CARD_H + 64 : 116;
 
     return {
       pos,
       mainY,
       getLaneY,
       totalSteps,
-      width: PAD_LEFT + (totalSteps - 1) * STEP_GAP + CARD_W / 2 + 120,
+      width: PAD_LEFT + (totalSteps - 1) * STEP_GAP + CARD_W / 2 + 140,
       height: deepestY + bottomExtra,
     };
   }, [timeline]);
@@ -202,28 +229,27 @@ export const MarvelTimelineView: React.FC<Props> = ({
     }
   }, [timeline.nodes]);
 
-  // Coupled steel-cable spring physics solver (auto-stops when settled -> 0% idle CPU)
+  // Stiff near-critical steel-cable physics + high-frequency metallic wire twang solver (0% idle CPU)
   const ensureSimRunning = useCallback(() => {
     if (simRafRef.current !== null) return;
     lastFrameRef.current = performance.now();
 
     const stepLoop = (now: number) => {
-      const rawDt = Math.min(0.032, Math.max(0.001, (now - lastFrameRef.current) / 1000));
+      const rawDt = Math.min(0.028, Math.max(0.001, (now - lastFrameRef.current) / 1000));
       lastFrameRef.current = now;
 
       const bodies = bodiesRef.current;
+      const twangs = twangsRef.current;
       const dragged = dragTargetRef.current;
-      const subSteps = 2;
+      // 3 sub-steps keeps ultra-stiff K_ANCHOR=1380 unconditionally rock-solid at any frame rate
+      const subSteps = 3;
       const dt = rawDt / subSteps;
 
       for (let s = 0; s < subSteps; s++) {
-        // Compute accelerations from anchor spring + cable coupling to neighbors
         const forces = new Map<string, { ax: number; ay: number }>();
 
         bodies.forEach((b, id) => {
-          if (dragged && dragged.nodeId === id && dragged.moved) {
-            return;
-          }
+          if (dragged && dragged.nodeId === id && dragged.moved) return;
           let fx = -K_ANCHOR * b.dx - DAMPING * b.vx;
           let fy = -K_ANCHOR * b.dy - DAMPING * b.vy;
 
@@ -237,17 +263,14 @@ export const MarvelTimelineView: React.FC<Props> = ({
           forces.set(id, { ax: fx, ay: fy });
         });
 
-        // Integrate velocities & positions (semi-implicit Euler — rock-solid for stiff steel springs)
         bodies.forEach((b, id) => {
           if (dragged && dragged.nodeId === id && dragged.moved) {
-            // Pull tautly toward cursor target with tight tracking so release carries crisp momentum
-            const prevDx = b.dx;
-            const prevDy = b.dy;
-            const alpha = Math.min(1, dt * 36);
+            // Tight, mechanical tracking with zero mushiness
+            const alpha = Math.min(1, dt * 42);
             b.dx += (dragged.targetDx - b.dx) * alpha;
             b.dy += (dragged.targetDy - b.dy) * alpha;
-            b.vx = (b.dx - prevDx) / dt;
-            b.vy = (b.dy - prevDy) / dt;
+            b.vx = 0;
+            b.vy = 0;
             return;
           }
           const f = forces.get(id);
@@ -259,30 +282,47 @@ export const MarvelTimelineView: React.FC<Props> = ({
         });
       }
 
-      // Check if everything has settled back to rest
+      // Advance high-frequency steel wire vibration (44 Hz, rapid metallic damping in ~180ms)
+      let maxTwang = 0;
+      const nextTwangs: Record<string, number> = {};
+      const decay = Math.exp(-18 * rawDt);
+      twangs.forEach((tw, edgeId) => {
+        tw.amp *= decay;
+        tw.phase += rawDt * 275; // ~44 Hz crisp taut string hum
+        if (tw.amp < 0.08) {
+          twangs.delete(edgeId);
+        } else {
+          if (tw.amp > maxTwang) maxTwang = tw.amp;
+          nextTwangs[edgeId] = Math.sin(tw.phase) * tw.amp;
+        }
+      });
+
       let maxEnergy = 0;
       const nextSnap: Record<string, SpringBody> = {};
       bodies.forEach((b, id) => {
-        const energy = Math.abs(b.dx) + Math.abs(b.dy) + (Math.abs(b.vx) + Math.abs(b.vy)) * 0.03;
+        const energy = Math.abs(b.dx) + Math.abs(b.dy) + (Math.abs(b.vx) + Math.abs(b.vy)) * 0.015;
         if (energy > maxEnergy) maxEnergy = energy;
-        if (Math.abs(b.dx) > 0.04 || Math.abs(b.dy) > 0.04 || Math.abs(b.vx) > 0.4 || Math.abs(b.vy) > 0.4) {
+        if (Math.abs(b.dx) > 0.03 || Math.abs(b.dy) > 0.03 || Math.abs(b.vx) > 0.5 || Math.abs(b.vy) > 0.5) {
           nextSnap[id] = { dx: b.dx, dy: b.dy, vx: b.vx, vy: b.vy };
         }
       });
 
-      if (!dragged && maxEnergy < 0.08) {
+      if (!dragged && maxEnergy < 0.06 && maxTwang < 0.08) {
         bodies.forEach((b) => {
           b.dx = 0;
           b.dy = 0;
           b.vx = 0;
           b.vy = 0;
         });
+        twangs.clear();
         setSpringState({});
+        setWireTwangs({});
         simRafRef.current = null;
         return;
       }
 
       setSpringState(nextSnap);
+      setWireTwangs(nextTwangs);
       simRafRef.current = window.requestAnimationFrame(stepLoop);
     };
 
@@ -298,7 +338,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
     };
   }, []);
 
-  // Effective live coordinates + tension magnitude [0..1]
+  // Live coordinates + normalized tension [0..1]
   const livePos = useMemo(() => {
     const m = new Map<
       string,
@@ -309,7 +349,6 @@ export const MarvelTimelineView: React.FC<Props> = ({
         baseY: number;
         cardAbove: boolean;
         tension: number;
-        speed: number;
       }
     >();
     layout.pos.forEach((p, id) => {
@@ -317,27 +356,17 @@ export const MarvelTimelineView: React.FC<Props> = ({
       const dx = b?.dx || 0;
       const dy = b?.dy || 0;
       const dist = Math.hypot(dx, dy);
-      const speed = b ? Math.hypot(b.vx, b.vy) : 0;
       m.set(id, {
         x: p.x + dx,
         y: p.y + dy,
         baseX: p.x,
         baseY: p.y,
         cardAbove: p.cardAbove,
-        tension: Math.min(1, dist / 65),
-        speed,
+        tension: Math.min(1, dist / 26),
       });
     });
     return m;
   }, [layout.pos, springState]);
-
-  const spawnRipple = useCallback((x: number, y: number, color: string) => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setRipples((prev) => [...prev, { id, x, y, color }].slice(-6));
-    window.setTimeout(() => {
-      setRipples((prev) => prev.filter((r) => r.id !== id));
-    }, 650);
-  }, []);
 
   const fitToCanvas = useCallback(() => {
     const el = scrollRef.current;
@@ -356,7 +385,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
     return () => window.cancelAnimationFrame(id);
   }, [fitToCanvas, timeline.nodes.length, timeline.branches.length]);
 
-  // Window pointer tracking while pulling a steel-tension node
+  // Window pointer tracking while pulling a high-tension node
   useEffect(() => {
     if (!draggingNodeId) return;
 
@@ -365,7 +394,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
       if (!dtgt) return;
       const rawX = e.clientX - dtgt.startClientX;
       const rawY = e.clientY - dtgt.startClientY;
-      if (!dtgt.moved && Math.abs(rawX) < 4 && Math.abs(rawY) < 4) return;
+      if (!dtgt.moved && Math.abs(rawX) < 3 && Math.abs(rawY) < 3) return;
       dtgt.moved = true;
       dtgt.targetDx = steelPullCurve(rawX / zoom, MAX_PULL_X);
       dtgt.targetDy = steelPullCurve(rawY / zoom, MAX_PULL_Y);
@@ -376,26 +405,27 @@ export const MarvelTimelineView: React.FC<Props> = ({
       const dtgt = dragTargetRef.current;
       const wasMoved = Boolean(dtgt?.moved);
       const releasedId = dtgt?.nodeId;
-      // Release the cable -> spring physics snaps it back with taut steel-cable recoil!
       dragTargetRef.current = null;
       setDraggingNodeId(null);
-      if (wasMoved) {
+
+      if (wasMoved && releasedId) {
         suppressClickRef.current = true;
         window.setTimeout(() => {
           suppressClickRef.current = false;
         }, 0);
-      }
 
-      if (wasMoved && releasedId) {
         const b = bodiesRef.current.get(releasedId);
-        const anchor = layout.pos.get(releasedId);
-        const node = timeline.nodes.find((n) => n.id === releasedId);
-        if (b && anchor && node) {
-          // Give a tiny extra metallic snap-back impulse proportional to pull displacement
-          b.vx = -b.dx * 1.6;
-          b.vy = -b.dy * 1.6;
-          if (Math.hypot(b.dx, b.dy) > 16) {
-            spawnRipple(anchor.x, anchor.y, branchColorMap.get(node.branch) || cfg.accent);
+        if (b) {
+          // Pure crisp snap-back (no artificial slingshot velocity!) + excite high-freq metallic hum on connected wires
+          b.vx = 0;
+          b.vy = 0;
+          const pullMag = Math.hypot(b.dx, b.dy);
+          if (pullMag > 5) {
+            const connectedEdges = edgesByNode.get(releasedId) || [];
+            const twangAmp = Math.min(4.2, pullMag * 0.14);
+            for (const eid of connectedEdges) {
+              twangsRef.current.set(eid, { amp: twangAmp, phase: 0 });
+            }
           }
         }
         ensureSimRunning();
@@ -408,7 +438,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
       window.removeEventListener('mousemove', onWindowMove);
       window.removeEventListener('mouseup', onWindowUp);
     };
-  }, [draggingNodeId, zoom, ensureSimRunning, layout.pos, timeline.nodes, branchColorMap, cfg.accent, spawnRipple]);
+  }, [draggingNodeId, zoom, ensureSimRunning, edgesByNode]);
 
   const startNodeDrag = (e: React.MouseEvent, nodeId: string) => {
     if (e.button !== 0) return;
@@ -537,7 +567,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
     setFocusedBranch((cur) => {
       const next = cur === branchName ? null : branchName;
       if (next) {
-        const y = layout.getLaneY(laneIndex);
+        const y = layout.getLaneY(laneIndex, branchName);
         const branchNodes = timeline.nodes.filter((n) => n.branch === next);
         const avgX =
           branchNodes.length > 0
@@ -704,7 +734,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
 
           {/* Left Strand Labels */}
           {timeline.branches.map((br) => {
-            const trackY = layout.getLaneY(br.lane_index);
+            const trackY = layout.getLaneY(br.lane_index, br.name);
             const col = branchColorMap.get(br.name) || cfg.accent;
             const isFocused = focusedBranch === br.name;
             const isDimmed = Boolean(focusedBranch && !isFocused);
@@ -734,7 +764,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
             );
           })}
 
-          {/* 60FPS STEEL-TENSION SACRED TIMELINE SVG LAYER */}
+          {/* 60FPS ORGANIC ASYMMETRIC STEEL-CABLE SVG LAYER */}
           <svg
             width={layout.width}
             height={layout.height}
@@ -754,7 +784,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
               {timeline.branches
                 .filter((b) => !b.is_main)
                 .map((b) => {
-                  const ty = layout.getLaneY(b.lane_index);
+                  const ty = layout.getLaneY(b.lane_index, b.name);
                   const col = branchColorMap.get(b.name) || cfg.accent;
                   return (
                     <line
@@ -764,9 +794,9 @@ export const MarvelTimelineView: React.FC<Props> = ({
                       x2={layout.width - 40}
                       y2={ty}
                       stroke={col}
-                      strokeOpacity={focusedBranch === b.name ? 0.42 : 0.14}
+                      strokeOpacity={focusedBranch === b.name ? 0.42 : 0.12}
                       strokeWidth={focusedBranch === b.name ? 1.6 : 1}
-                      strokeDasharray="4 8"
+                      strokeDasharray="4 9"
                     />
                   );
                 })}
@@ -776,8 +806,8 @@ export const MarvelTimelineView: React.FC<Props> = ({
                 x2={layout.width - 50}
                 y2={layout.mainY}
                 stroke="url(#spineFade)"
-                strokeWidth={12}
-                strokeOpacity={0.22}
+                strokeWidth={11}
+                strokeOpacity={0.2}
               />
               <line
                 x1={PAD_LEFT - 70}
@@ -788,42 +818,78 @@ export const MarvelTimelineView: React.FC<Props> = ({
                 strokeWidth={2}
               />
               <path
-                d={buildWavePath(PAD_LEFT - 50, layout.width - 60, layout.mainY, 6.5, 220)}
+                d={buildWavePath(PAD_LEFT - 50, layout.width - 60, layout.mainY, 6, 235)}
                 fill="none"
                 stroke={mainColor}
-                strokeOpacity={0.18}
+                strokeOpacity={0.16}
                 strokeWidth={1}
               />
               <path
-                d={buildWavePath(PAD_LEFT - 50, layout.width - 60, layout.mainY, -5.5, 260)}
+                d={buildWavePath(PAD_LEFT - 50, layout.width - 60, layout.mainY, -5, 290)}
                 fill="none"
                 stroke={cfg.accent}
-                strokeOpacity={0.15}
+                strokeOpacity={0.14}
                 strokeWidth={1}
               />
             </g>
 
-            {/* Steel-Tension S-Curve Cables (tighten under strain + braided filament twangs with recoil!) */}
+            {/* Asymmetric Sculptural Steel Cables (distinct fork/merge tension geometry + high-freq wire twang!) */}
             {timeline.edges.map((edge) => {
               const from = livePos.get(edge.from_goal_id);
               const to = livePos.get(edge.to_goal_id);
               if (!from || !to) return null;
 
-              // Tension on this cable from either endpoint being pulled or oscillating
               const edgeTension = Math.max(from.tension, to.tension);
-              const edgeVibration = Math.min(10, (from.speed + to.speed) * 0.012);
+              const twang = wireTwangs[edge.id] || 0;
+              const h1 = hashUnit(`c1:${edge.id}`);
+              const h2 = hashUnit(`c2:${edge.id}`);
 
-              // As tension increases, control handle factor pulls tighter (0.54 -> 0.34), making the curve feel like a taut steel cable!
-              const handleFactor = 0.54 - edgeTension * 0.2;
+              // Distinct asymmetric Bezier geometry per topology role so branches peel & converge organically!
+              let f1 = 0.52;
+              let f2 = 0.48;
+              let yBias1 = h1 * 14;
+              let yBias2 = h2 * 14;
+
+              if (edge.edge_type === 'branch_fork') {
+                // Peels gradually off main then sweeps decisively into the branch track
+                f1 = 0.64 + h1 * 0.08;
+                f2 = 0.28 + h2 * 0.07;
+                yBias1 = (to.y - from.y) * 0.06 + h1 * 10;
+                yBias2 = -(to.y - from.y) * 0.1 + h2 * 14;
+              } else if (edge.edge_type === 'branch_merge') {
+                // Leaves branch smoothly then pulls sharply into convergence on main
+                f1 = 0.30 + h1 * 0.07;
+                f2 = 0.66 + h2 * 0.08;
+                yBias1 = (to.y - from.y) * 0.12 + h1 * 14;
+                yBias2 = -(to.y - from.y) * 0.05 + h2 * 10;
+              } else if (edge.edge_type === 'cross_branch') {
+                // Secondary multiverse fork with sweeping asymmetric inflection
+                f1 = 0.56 + h1 * 0.1;
+                f2 = 0.36 + h2 * 0.1;
+                yBias1 = h1 * 22;
+                yBias2 = h2 * 18;
+              } else {
+                // Mainline / same-branch: taut slight camber
+                f1 = 0.46 + h1 * 0.06;
+                f2 = 0.52 + h2 * 0.06;
+                yBias1 = h1 * 8;
+                yBias2 = -h1 * 6;
+              }
+
+              // Under steel tension, cable straightens tautly (reduces curve slack & vertical bias)
+              const slack = 1 - edgeTension * 0.45;
               const dx = Math.max(Math.abs(to.x - from.x), 90);
-              const cp1x = from.x + dx * handleFactor;
-              const cp2x = to.x - dx * handleFactor;
-              const mainPath = `M ${from.x} ${from.y} C ${cp1x} ${from.y}, ${cp2x} ${to.y}, ${to.x} ${to.y}`;
+              const cp1x = from.x + dx * (0.28 + (f1 - 0.28) * slack);
+              const cp2x = to.x - dx * (0.28 + (f2 - 0.28) * slack);
+              const cp1y = from.y + yBias1 * slack + twang;
+              const cp2y = to.y + yBias2 * slack - twang * 0.8;
 
-              // Companion braided filament vibrates out-of-phase during metallic recoil
-              const baseBraid = edge.from_lane === edge.to_lane ? 5 : 7;
-              const braidOffset = baseBraid + edgeVibration;
-              const braidPath = `M ${from.x} ${from.y} C ${cp1x} ${from.y + braidOffset}, ${cp2x} ${to.y - braidOffset}, ${to.x} ${to.y}`;
+              const mainPath = `M ${from.x} ${from.y} C ${cp1x} ${cp1y}, ${cp2x} ${cp2y}, ${to.x} ${to.y}`;
+
+              // Asymmetric companion filament with subtle per-edge weave & high-freq twang harmonics
+              const braid1 = (edge.from_lane === edge.to_lane ? 5.5 : 8.5) * (h1 >= 0 ? 1 : -1) + twang * 1.45;
+              const braid2 = (edge.from_lane === edge.to_lane ? -4.5 : -7.5) * (h1 >= 0 ? 1 : -1) - twang * 1.3;
+              const braidPath = `M ${from.x} ${from.y} C ${cp1x + h2 * 16} ${cp1y + braid1}, ${cp2x - h1 * 16} ${cp2y + braid2}, ${to.x} ${to.y}`;
 
               const strokeColor =
                 edge.edge_type === 'branch_fork'
@@ -838,7 +904,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
                   lineageSet.has(edge.to_goal_id)
               );
               const isHighlighted = !lineageSet || isLineageActive;
-              const isStrained = edgeTension > 0.05;
+              const isStrained = edgeTension > 0.08 || Math.abs(twang) > 0.15;
 
               return (
                 <g
@@ -846,22 +912,22 @@ export const MarvelTimelineView: React.FC<Props> = ({
                   opacity={isHighlighted ? 1 : 0.16}
                   className="transition-opacity duration-200"
                 >
-                  {/* Strain aura intensifies smoothly as steel cable tightens */}
+                  {/* Soft vector underlay aura */}
                   <path
                     d={mainPath}
                     fill="none"
                     stroke={strokeColor}
-                    strokeWidth={9 + edgeTension * 6}
-                    strokeOpacity={0.1 + edgeTension * 0.18 + (isLineageActive ? 0.06 : 0)}
+                    strokeWidth={8 + edgeTension * 5}
+                    strokeOpacity={0.09 + edgeTension * 0.16 + (isLineageActive ? 0.06 : 0)}
                     strokeLinecap="round"
                   />
-                  {/* Braided steel companion filament */}
+                  {/* Woven asymmetric secondary steel filament */}
                   <path
                     d={braidPath}
                     fill="none"
                     stroke={strokeColor}
-                    strokeWidth={isStrained ? 1.4 : 1.1}
-                    strokeOpacity={0.34 + edgeTension * 0.35}
+                    strokeWidth={isStrained ? 1.3 : 1}
+                    strokeOpacity={0.32 + edgeTension * 0.34}
                   />
                   {/* Primary taut steel cable */}
                   <path
@@ -869,22 +935,22 @@ export const MarvelTimelineView: React.FC<Props> = ({
                     fill="none"
                     stroke={strokeColor}
                     strokeWidth={
-                      (edge.edge_type === 'mainline' ? 3.2 : 2.6) +
-                      edgeTension * 1.1 +
-                      (isLineageActive ? 0.5 : 0)
+                      (edge.edge_type === 'mainline' ? 3.1 : 2.5) +
+                      edgeTension * 0.9 +
+                      (isLineageActive ? 0.45 : 0)
                     }
                     strokeLinecap="round"
                   />
-                  {/* Flowing light pulse along cable */}
+                  {/* Crisp light pulse */}
                   <path
                     d={mainPath}
                     fill="none"
                     stroke={cfg.isLight ? cfg.rootBg : '#ffffff'}
-                    strokeWidth={isStrained || isLineageActive ? 1.9 : 1.5}
+                    strokeWidth={isStrained || isLineageActive ? 1.8 : 1.4}
                     strokeOpacity={
-                      isStrained ? 0.92 : isLineageActive ? 0.82 : cfg.isLight ? 0.72 : 0.58
+                      isStrained ? 0.9 : isLineageActive ? 0.8 : cfg.isLight ? 0.72 : 0.56
                     }
-                    strokeDasharray="18 54"
+                    strokeDasharray="18 56"
                     strokeLinecap="round"
                     className={
                       isStrained || isLineageActive
@@ -898,20 +964,6 @@ export const MarvelTimelineView: React.FC<Props> = ({
               );
             })}
 
-            {/* Click & Snap-Back Shockwave Ripples */}
-            {ripples.map((r) => (
-              <circle
-                key={r.id}
-                cx={r.x}
-                cy={r.y}
-                r={18}
-                fill="none"
-                stroke={r.color}
-                strokeWidth={2}
-                className="nexus-ripple"
-              />
-            ))}
-
             {/* Taut Anchor Tethers + Pullable Nexus Progress Orbs */}
             {timeline.nodes.map((node) => {
               const p = livePos.get(node.id);
@@ -922,7 +974,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
               const isDragging = draggingNodeId === node.id;
               const stemEndY = p.cardAbove ? p.y - STEM_LEN : p.y + STEM_LEN;
 
-              const radius = isFocused || p.tension > 0.15 ? 17 : 15;
+              const radius = isFocused || p.tension > 0.15 ? 16.5 : 15;
               const circumference = 2 * Math.PI * radius;
               const dashOffset =
                 circumference * (1 - Math.min(100, Math.max(0, node.progress.percent)) / 100);
@@ -933,25 +985,22 @@ export const MarvelTimelineView: React.FC<Props> = ({
                   opacity={isHighlighted ? 1 : 0.2}
                   className="transition-opacity duration-200"
                 >
-                  {/* Visible taut steel anchor tether while being pulled or recoiling */}
-                  {p.tension > 0.03 && (
-                    <g opacity={0.35 + p.tension * 0.5}>
+                  {/* Crisp mechanical tension tether to anchor while pulled */}
+                  {p.tension > 0.06 && (
+                    <g opacity={0.4 + p.tension * 0.5}>
                       <line
                         x1={p.baseX}
                         y1={p.baseY}
                         x2={p.x}
                         y2={p.y}
                         stroke={col}
-                        strokeWidth={1.2 + p.tension * 1.4}
-                        strokeDasharray="2 3"
+                        strokeWidth={1.3 + p.tension * 1.1}
                       />
                       <circle
                         cx={p.baseX}
                         cy={p.baseY}
-                        r={3.5 + p.tension * 2}
-                        fill="none"
-                        stroke={col}
-                        strokeWidth={1.4}
+                        r={3}
+                        fill={col}
                       />
                     </g>
                   )}
@@ -977,7 +1026,6 @@ export const MarvelTimelineView: React.FC<Props> = ({
                     onMouseDown={(e) => startNodeDrag(e, node.id)}
                     onClick={() => {
                       if (suppressClickRef.current) return;
-                      spawnRipple(p.x, p.y, col);
                       onSelectGoal(node.id);
                     }}
                     className={`pointer-events-auto ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
@@ -1002,10 +1050,10 @@ export const MarvelTimelineView: React.FC<Props> = ({
                       <circle
                         cx={p.x}
                         cy={p.y}
-                        r={21 + p.tension * 3}
+                        r={20.5 + p.tension * 2}
                         fill="none"
                         stroke={col}
-                        strokeWidth={1.4}
+                        strokeWidth={1.3}
                         strokeOpacity={0.6 + p.tension * 0.35}
                         strokeDasharray="4 4"
                       />
@@ -1020,7 +1068,6 @@ export const MarvelTimelineView: React.FC<Props> = ({
                       strokeWidth={isFocused || p.tension > 0.1 ? 2 : 1.5}
                     />
 
-                    {/* Progress ring */}
                     <circle
                       cx={p.x}
                       cy={p.y}
@@ -1034,18 +1081,17 @@ export const MarvelTimelineView: React.FC<Props> = ({
                       transform={`rotate(-90 ${p.x} ${p.y})`}
                     />
 
-                    {/* Inner Nexus core */}
                     <circle
                       cx={p.x}
                       cy={p.y}
-                      r={isFocused ? 9.5 : 8}
+                      r={isFocused ? 9 : 7.5}
                       fill={node.progress.percent >= 100 ? cfg.success : col}
-                      opacity={0.22 + p.tension * 0.2}
+                      opacity={0.2 + p.tension * 0.22}
                     />
                     <circle
                       cx={p.x}
                       cy={p.y}
-                      r={isFocused ? 6.2 : 5.2}
+                      r={isFocused ? 6 : 5.2}
                       fill={node.progress.percent >= 100 ? cfg.success : col}
                     />
                   </g>
@@ -1085,7 +1131,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
             </div>
           )}
 
-          {/* Floating Crisp Goal Cards (pullable with steel-cable spring snap-back!) */}
+          {/* Floating Crisp Goal Cards */}
           {timeline.nodes.map((node) => {
             const p = livePos.get(node.id);
             if (!p) return null;
@@ -1156,8 +1202,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        if (dragTargetRef.current?.moved) return;
-                        spawnRipple(p.x, p.y, col);
+                        if (suppressClickRef.current) return;
                         onSelectGoal(node.id);
                       }}
                       className="font-bold hover:underline cursor-pointer shrink-0"
@@ -1216,8 +1261,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
                 {/* Title */}
                 <div
                   onClick={() => {
-                    if (dragTargetRef.current?.moved) return;
-                    spawnRipple(p.x, p.y, col);
+                    if (suppressClickRef.current) return;
                     onSelectGoal(node.id);
                   }}
                   className="px-2.5 pt-1.5 pb-1 text-xs font-semibold line-clamp-1 font-sans-geek cursor-pointer hover:underline"
@@ -1240,10 +1284,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
                       return (
                         <button
                           key={tk.id}
-                          onClick={() => {
-                            spawnRipple(p.x, p.y, vis.dot);
-                            onSelectTask(tk.id);
-                          }}
+                          onClick={() => onSelectTask(tk.id)}
                           className="w-full text-left flex items-center gap-1.5 px-1.5 py-0.5 text-[11px] hover:bg-white/8 transition-colors cursor-pointer"
                           style={{ color: cfg.textPrimary, paddingLeft: 6 + indent }}
                         >
