@@ -208,7 +208,7 @@ export function getStatusVisual(status: TaskStatus, palette: G4Palette): StatusV
       rail: p.success,
     },
   };
-  return map[status];
+  return map[status] ?? map.unassigned;
 }
 
 export function optionClass(palette: G4Palette): string {

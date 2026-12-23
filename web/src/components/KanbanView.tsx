@@ -55,7 +55,8 @@ export const KanbanView: React.FC<Props> = ({
         } ${t.parent_task || ''}`.toLowerCase();
         if (!hay.includes(q)) continue;
       }
-      map[t.effective_status].push(t);
+      const bucket = map[t.effective_status] ?? (t.assignee ? map.assigned : map.unassigned);
+      bucket.push(t);
     }
     return map;
   }, [tasks, goals, goalFilter, agentFilter, search]);
