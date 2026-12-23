@@ -68,14 +68,67 @@
   animation: timelineFlow 9s linear infinite;
 }
 
+.timeline-flow-fast {
+  animation: timelineFlow 1.7s linear infinite;
+}
+
+/* Staggered edge draw-in using normalized pathLength=1 */
+@keyframes edgeDrawIn {
+  0% {
+    stroke-dashoffset: 1;
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+.timeline-edge-draw {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: edgeDrawIn 0.72s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Gentle ambient horizontal drift for Sacred Timeline wave filaments */
+@keyframes waveDrift {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(220px);
+  }
+}
+
+@keyframes waveDriftReverse {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-260px);
+  }
+}
+
+.timeline-wave-drift {
+  animation: waveDrift 14s linear infinite;
+}
+
+.timeline-wave-drift-reverse {
+  animation: waveDriftReverse 18s linear infinite;
+}
+
+/* Nexus Orb pulse, orbital reticle spin, spring pop, and click shockwave ripple */
 @keyframes pulseRing {
   0%, 100% {
     opacity: 0.28;
     transform: scale(1);
   }
   50% {
-    opacity: 0.65;
-    transform: scale(1.16);
+    opacity: 0.68;
+    transform: scale(1.18);
   }
 }
 
@@ -83,6 +136,155 @@
   transform-box: fill-box;
   transform-origin: center;
   animation: pulseRing 3s ease-in-out infinite;
+}
+
+@keyframes orbitSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes orbitSpinReverse {
+  0% {
+    transform: rotate(360deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+.nexus-orbit {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: orbitSpin 8s linear infinite;
+}
+
+.nexus-orbit-reverse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: orbitSpinReverse 12s linear infinite;
+}
+
+@keyframes orbPopIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.45);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.timeline-orb-enter {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: orbPopIn 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes shockwaveRipple {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.75);
+    stroke-width: 2.6;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.85);
+    stroke-width: 0.4;
+  }
+}
+
+.nexus-ripple {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: shockwaveRipple 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Goal card entrance glide & active top shimmer */
+@keyframes cardEnterUp {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes cardEnterDown {
+  0% {
+    opacity: 0;
+    transform: translateY(-12px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.timeline-card-enter-up {
+  animation: cardEnterUp 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.timeline-card-enter-down {
+  animation: cardEnterDown 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Stem energy flow when hovered */
+@keyframes stemCharge {
+  0% {
+    stroke-dashoffset: 24;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.timeline-stem-active {
+  animation: stemCharge 0.7s linear infinite;
+}
+
+/* Chronos phase scanline flash */
+@keyframes scanBeamGlow {
+  0%, 100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+.timeline-scan-beam {
+  animation: scanBeamGlow 0.9s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .timeline-flow,
+  .timeline-flow-slow,
+  .timeline-flow-fast,
+  .timeline-edge-draw,
+  .timeline-wave-drift,
+  .timeline-wave-drift-reverse,
+  .nexus-pulse,
+  .nexus-orbit,
+  .nexus-orbit-reverse,
+  .timeline-orb-enter,
+  .nexus-ripple,
+  .timeline-card-enter-up,
+  .timeline-card-enter-down,
+  .timeline-stem-active,
+  .timeline-scan-beam {
+    animation: none !important;
+  }
 }
 
 /* Sharp thin scrollbars */
