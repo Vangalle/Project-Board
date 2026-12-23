@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, FileCode2, GitCommitHorizontal, Terminal, Zap } from 'lucide-react';
+import { AlertTriangle, FileCode2, GitBranch, GitCommitHorizontal, Terminal, Zap } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type { AgentConfig, G4Palette, Task } from '../types';
 import {
@@ -75,6 +75,19 @@ export const TaskCard: React.FC<Props> = ({
               {task.goal_id}
             </span>
           )}
+          {task.parent_task && (
+            <span
+              className="text-[10px] px-1 border truncate max-w-[72px]"
+              style={{
+                borderColor: `${cfg.info}55`,
+                color: cfg.info,
+                backgroundColor: `${cfg.info}12`,
+              }}
+              title={task.parent_task_title ? `↳ ${task.parent_task} ${task.parent_task_title}` : `↳ ${task.parent_task}`}
+            >
+              ↳{task.parent_task}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
@@ -141,6 +154,27 @@ export const TaskCard: React.FC<Props> = ({
           >
             <Zap className="w-2.5 h-2.5" />
             {task.claim_source === 'self' ? t('selfClaimed') : t('claimed')}
+          </span>
+        )}
+
+        {task.subtask_progress && (
+          <span
+            className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 border"
+            style={{
+              borderColor:
+                task.subtask_progress.percent >= 100 ? `${cfg.success}66` : cfg.borderStrong,
+              color:
+                task.subtask_progress.percent >= 100 ? cfg.successText : cfg.textSecondary,
+              backgroundColor: cfg.panelBgAlt,
+            }}
+            title={
+              lang === 'en'
+                ? `Sub-tasks: ${task.subtask_progress.completed}/${task.subtask_progress.total}`
+                : `下级子任务进度: ${task.subtask_progress.completed}/${task.subtask_progress.total}`
+            }
+          >
+            <GitBranch className="w-2.5 h-2.5" />
+            {task.subtask_progress.completed}/{task.subtask_progress.total}
           </span>
         )}
 

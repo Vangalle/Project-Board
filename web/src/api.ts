@@ -2,6 +2,8 @@ import type {
   AgentConfig,
   AgentControlState,
   AgentRun,
+  ArchNodeBinding,
+  ArchitectureDoc,
   BoardSnapshot,
   CodeFileRef,
   CommKind,
@@ -57,17 +59,43 @@ export const api = {
     timeline_branch?: string;
     era?: string;
     owner_agent?: string;
+    arch_nodes?: string[];
     body?: string;
   }) => request<Goal>('/api/v1/goals', { method: 'POST', body: JSON.stringify(body) }),
+
+  updateGoal: (
+    id: string,
+    patch: {
+      title?: string;
+      status?: Goal['status'];
+      order?: number;
+      parent_goal?: string;
+      inherits_from?: string[];
+      timeline_branch?: string;
+      era?: string;
+      owner_agent?: string;
+      arch_nodes?: string[];
+      body?: string;
+    }
+  ) =>
+    request<Goal>(`/api/v1/goals/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  deleteGoal: (id: string) =>
+    request<void>(`/api/v1/goals/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   createTask: (body: {
     id?: string;
     goal_id: string;
+    parent_task?: string;
     title: string;
     priority?: string;
     assignee?: string;
     created_by?: string;
     auto_claim?: boolean;
+    arch_nodes?: string[];
     tags?: string[];
     code_files?: CodeFileRef[];
     body?: string;
@@ -77,6 +105,7 @@ export const api = {
     id: string,
     patch: {
       goal_id?: string;
+      parent_task?: string;
       title?: string;
       status?: TaskStatus;
       priority?: string;
@@ -85,6 +114,7 @@ export const api = {
       actor?: string;
       add_code_files?: CodeFileRef[];
       add_git_commits?: string[];
+      arch_nodes?: string[];
       body?: string;
     }
   ) =>
@@ -140,6 +170,24 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  // --- Architecture Diagrams (Mermaid + Progress Binding) ---
+  getArchitectures: () =>
+    request<{ version: number; architectures: ArchitectureDoc[] }>('/api/v1/architectures'),
+  saveArchitecture: (payload: {
+    id?: string;
+    title: string;
+    order?: number;
+    nodes?: Record<string, ArchNodeBinding>;
+    body?: string;
+    mermaid?: string;
+  }) =>
+    request<ArchitectureDoc>('/api/v1/architectures', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteArchitecture: (id: string) =>
+    request<void>(`/api/v1/architectures/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   // --- Agent Control Panel & Worktree / Merge ---
   getAgentControl: () => request<AgentControlState>('/api/v1/agents/control'),

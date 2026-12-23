@@ -43,6 +43,7 @@ const (
 	EventTaskDeleted   EventType = "task.deleted"
 	EventTaskStalled   EventType = "task.stalled"
 	EventCommPosted    EventType = "comm.posted"
+	EventArchUpdated   EventType = "architecture.updated"
 	EventAgentRunStart EventType = "agent.run.started"
 	EventAgentRunLog   EventType = "agent.run.log"
 	EventAgentRunEnd   EventType = "agent.run.finished"
@@ -277,7 +278,6 @@ func (s *Store) reload(emitEvent bool) (*model.BoardSnapshot, error) {
 	tasks, tIssues := loadTasks(filepath.Join(proj.ResolvedBoard, "tasks"))
 	parseIssues = append(parseIssues, tIssues...)
 
-	tasksByGoal := make(map[string][]model.Task)
 	for i := range tasks {
 		t := &tasks[i]
 		model.ComputeEffectiveStatus(t, now, proj.StalledAfterHours)
@@ -295,27 +295,25 @@ func (s *Store) reload(emitEvent bool) (*model.BoardSnapshot, error) {
 				cf.Exists = &exists
 			}
 		}
-		tasksByGoal[t.GoalID] = append(tasksByGoal[t.GoalID], *t)
 	}
 
-	// Compute progress per goal
-	completedGoals := 0
-	for i := range goals {
-		goals[i].Progress = model.ComputeGoalProgress(tasksByGoal[goals[i].ID])
-		if goals[i].Status == model.GoalCompleted || (goals[i].Progress.Total > 0 && goals[i].Progress.Completed == goals[i].Progress.Total) {
-			completedGoals++
-		}
-	}
+	// Enrich multi-level Goal & Task hierarchy metadata and rolled-up progress
+	completedGoals := enrichHierarchy(goals, tasks)
 
 	// Load comms
 	comms, cIssues := loadComms(filepath.Join(proj.ResolvedBoard, "comms"))
 	parseIssues = append(parseIssues, cIssues...)
 
+	// Load & enrich architecture diagrams with live progress
+	architectures, aIssues := loadArchitectures(proj.ResolvedBoard)
+	parseIssues = append(parseIssues, aIssues...)
+	enrichArchitectures(architectures, goals, tasks)
+
 	// Compute board summary
 	summary := computeBoardSummary(goals, completedGoals, tasks)
 
 	// Run schema & integrity validation
-	issues := append(parseIssues, protocol.ValidateSnapshot(proj, goals, tasks, comms)...)
+	issues := append(parseIssues, protocol.ValidateSnapshot(proj, goals, tasks, comms, architectures...)...)
 
 	s.mu.Lock()
 	prevStalled := make(map[string]bool)
@@ -333,6 +331,7 @@ func (s *Store) reload(emitEvent bool) (*model.BoardSnapshot, error) {
 		Goals:            goals,
 		Tasks:            tasks,
 		Comms:            comms,
+		Architectures:    architectures,
 		Summary:          summary,
 		StatusCatalog:    model.OrderedStatusCatalog(),
 		ValidationIssues: issues,
@@ -393,18 +392,9 @@ func (s *Store) RefreshStalledStatuses() bool {
 		return false
 	}
 
-	// Recompute goal progress & summary
-	tasksByGoal := make(map[string][]model.Task)
-	for _, t := range s.snapshot.Tasks {
-		tasksByGoal[t.GoalID] = append(tasksByGoal[t.GoalID], t)
-	}
-	completedGoals := 0
-	for i := range s.snapshot.Goals {
-		s.snapshot.Goals[i].Progress = model.ComputeGoalProgress(tasksByGoal[s.snapshot.Goals[i].ID])
-		if s.snapshot.Goals[i].Status == model.GoalCompleted || (s.snapshot.Goals[i].Progress.Total > 0 && s.snapshot.Goals[i].Progress.Completed == s.snapshot.Goals[i].Progress.Total) {
-			completedGoals++
-		}
-	}
+	// Recompute goal & task hierarchy progress, architecture node statuses & summary
+	completedGoals := enrichHierarchy(s.snapshot.Goals, s.snapshot.Tasks)
+	enrichArchitectures(s.snapshot.Architectures, s.snapshot.Goals, s.snapshot.Tasks)
 	s.snapshot.Summary = computeBoardSummary(s.snapshot.Goals, completedGoals, s.snapshot.Tasks)
 	s.version++
 	ver := s.version
@@ -643,8 +633,13 @@ func (s *Store) KanbanView(goalID, agentID, query string) model.KanbanView {
 		colMap[st] = []model.Task{}
 	}
 
+	var allowedGoals map[string]bool
+	if goalID != "" {
+		allowedGoals = collectGoalSubtreeIDs(snap.Goals, goalID)
+	}
+
 	for _, t := range snap.Tasks {
-		if goalID != "" && t.GoalID != goalID {
+		if allowedGoals != nil && !allowedGoals[t.GoalID] {
 			continue
 		}
 		if agentID != "" && t.Assignee != agentID {
@@ -793,8 +788,9 @@ func (s *Store) SwimlaneView(groupBy string) model.SwimlaneView {
 
 	default: // "goal"
 		groupBy = "goal"
-		goalIDs := make(map[string]bool, len(snap.Goals))
-		for _, g := range snap.Goals {
+		orderedGoals := orderGoalsHierarchically(snap.Goals)
+		goalIDs := make(map[string]bool, len(orderedGoals))
+		for _, g := range orderedGoals {
 			goalIDs[g.ID] = true
 			cols := newCols()
 			count := 0
@@ -810,11 +806,15 @@ func (s *Store) SwimlaneView(groupBy string) model.SwimlaneView {
 				Title:    g.Title,
 				Subtitle: fmt.Sprintf("%s · 分支 %s", g.Era, g.TimelineBranch),
 				Meta: map[string]any{
-					"status":          g.Status,
-					"timeline_branch": g.TimelineBranch,
-					"inherits_from":   g.InheritsFrom,
-					"owner_agent":     g.OwnerAgent,
-					"era":             g.Era,
+					"status":           g.Status,
+					"parent_goal":      g.ParentGoal,
+					"depth":            g.Depth,
+					"child_goal_count": g.ChildGoalCount,
+					"ancestor_ids":     g.AncestorIDs,
+					"timeline_branch":  g.TimelineBranch,
+					"inherits_from":    g.InheritsFrom,
+					"owner_agent":      g.OwnerAgent,
+					"era":              g.Era,
 				},
 				Progress: &prog,
 				Columns:  cols,
@@ -1171,6 +1171,7 @@ type CreateGoalInput struct {
 	TimelineBranch string           `json:"timeline_branch,omitempty"`
 	Era            string           `json:"era,omitempty"`
 	OwnerAgent     string           `json:"owner_agent,omitempty"`
+	ArchNodes      []string         `json:"arch_nodes,omitempty"`
 	Tags           []string         `json:"tags,omitempty"`
 	CreatedBy      string           `json:"created_by,omitempty"`
 	TargetDate     *time.Time       `json:"target_date,omitempty"`
@@ -1212,16 +1213,27 @@ func (s *Store) CreateGoal(in CreateGoalInput) (model.Goal, error) {
 		order = len(snap.Goals) + 1
 	}
 
+	parentGoal := strings.TrimSpace(in.ParentGoal)
+	if parentGoal != "" {
+		if parentGoal == id {
+			return model.Goal{}, fmt.Errorf("%w: goal %s cannot be its own parent_goal", ErrInvalidInput, id)
+		}
+		if _, ok := findGoal(snap.Goals, parentGoal); !ok {
+			return model.Goal{}, fmt.Errorf("%w: unknown parent_goal %s", ErrInvalidInput, parentGoal)
+		}
+	}
+
 	g := model.Goal{
 		ID:             id,
 		Title:          strings.TrimSpace(in.Title),
 		Status:         status,
 		Order:          order,
-		ParentGoal:     strings.TrimSpace(in.ParentGoal),
+		ParentGoal:     parentGoal,
 		InheritsFrom:   in.InheritsFrom,
 		TimelineBranch: branch,
 		Era:            strings.TrimSpace(in.Era),
 		OwnerAgent:     strings.TrimSpace(in.OwnerAgent),
+		ArchNodes:      cleanStringSlice(in.ArchNodes),
 		Tags:           in.Tags,
 		CreatedBy:      strings.TrimSpace(in.CreatedBy),
 		CreatedAt:      now,
@@ -1262,6 +1274,7 @@ type GoalPatch struct {
 	TimelineBranch *string           `json:"timeline_branch,omitempty"`
 	Era            *string           `json:"era,omitempty"`
 	OwnerAgent     *string           `json:"owner_agent,omitempty"`
+	ArchNodes      *[]string         `json:"arch_nodes,omitempty"`
 	Tags           *[]string         `json:"tags,omitempty"`
 	TargetDate     *time.Time        `json:"target_date,omitempty"`
 	Body           *string           `json:"body,omitempty"`
@@ -1291,7 +1304,19 @@ func (s *Store) UpdateGoal(id string, patch GoalPatch) (model.Goal, error) {
 		g.Order = *patch.Order
 	}
 	if patch.ParentGoal != nil {
-		g.ParentGoal = strings.TrimSpace(*patch.ParentGoal)
+		nextParent := strings.TrimSpace(*patch.ParentGoal)
+		if nextParent != "" {
+			if nextParent == id {
+				return model.Goal{}, fmt.Errorf("%w: goal %s cannot be its own parent_goal", ErrInvalidInput, id)
+			}
+			if _, ok := findGoal(snap.Goals, nextParent); !ok {
+				return model.Goal{}, fmt.Errorf("%w: unknown parent_goal %s", ErrInvalidInput, nextParent)
+			}
+			if isGoalDescendant(snap.Goals, id, nextParent) {
+				return model.Goal{}, fmt.Errorf("%w: setting parent_goal=%s on %s would create a cycle", ErrInvalidInput, nextParent, id)
+			}
+		}
+		g.ParentGoal = nextParent
 	}
 	if patch.InheritsFrom != nil {
 		g.InheritsFrom = *patch.InheritsFrom
@@ -1304,6 +1329,9 @@ func (s *Store) UpdateGoal(id string, patch GoalPatch) (model.Goal, error) {
 	}
 	if patch.OwnerAgent != nil {
 		g.OwnerAgent = strings.TrimSpace(*patch.OwnerAgent)
+	}
+	if patch.ArchNodes != nil {
+		g.ArchNodes = cleanStringSlice(*patch.ArchNodes)
 	}
 	if patch.Tags != nil {
 		g.Tags = *patch.Tags
@@ -1346,6 +1374,17 @@ func (s *Store) DeleteGoal(id string) error {
 	if err := os.Remove(existing.FilePath); err != nil {
 		return err
 	}
+	// Re-parent direct child goals to the deleted goal's parent to avoid dangling parent_goal links
+	for _, cg := range snap.Goals {
+		if cg.ParentGoal == id {
+			parsed, body, err := protocol.ParseMarkdownFile[model.Goal](cg.FilePath)
+			if err == nil {
+				parsed.ParentGoal = existing.ParentGoal
+				parsed.UpdatedAt = s.now().UTC().Truncate(time.Second)
+				_ = protocol.WriteMarkdownFile(cg.FilePath, parsed, body)
+			}
+		}
+	}
 	newSnap, err := s.reload(false)
 	if err != nil {
 		return err
@@ -1363,12 +1402,14 @@ func (s *Store) DeleteGoal(id string) error {
 type CreateTaskInput struct {
 	ID           string              `json:"id,omitempty"`
 	GoalID       string              `json:"goal_id"`
+	ParentTask   string              `json:"parent_task,omitempty"`
 	Title        string              `json:"title"`
 	Priority     string              `json:"priority,omitempty"`
 	Assignee     string              `json:"assignee,omitempty"`
 	DependsOn    []string            `json:"depends_on,omitempty"`
 	CodeFiles    []model.CodeFileRef `json:"code_files,omitempty"`
 	GitCommits   []string            `json:"git_commits,omitempty"`
+	ArchNodes    []string            `json:"arch_nodes,omitempty"`
 	Tags         []string            `json:"tags,omitempty"`
 	CreatedBy    string              `json:"created_by,omitempty"`
 	Body         string              `json:"body,omitempty"`
@@ -1432,9 +1473,25 @@ func (s *Store) CreateTask(in CreateTaskInput) (model.Task, error) {
 		assignedAt = &now
 	}
 
+	parentTask := strings.TrimSpace(in.ParentTask)
+	goalID := strings.TrimSpace(in.GoalID)
+	if parentTask != "" {
+		if parentTask == id {
+			return model.Task{}, fmt.Errorf("%w: task %s cannot be its own parent_task", ErrInvalidInput, id)
+		}
+		pt, ok := findTask(snap.Tasks, parentTask)
+		if !ok {
+			return model.Task{}, fmt.Errorf("%w: unknown parent_task %s", ErrInvalidInput, parentTask)
+		}
+		if goalID == "" {
+			goalID = pt.GoalID
+		}
+	}
+
 	t := model.Task{
 		ID:             id,
-		GoalID:         strings.TrimSpace(in.GoalID),
+		GoalID:         goalID,
+		ParentTask:     parentTask,
 		Title:          strings.TrimSpace(in.Title),
 		Status:         status,
 		Priority:       priority,
@@ -1446,6 +1503,7 @@ func (s *Store) CreateTask(in CreateTaskInput) (model.Task, error) {
 		DependsOn:      in.DependsOn,
 		CodeFiles:      in.CodeFiles,
 		GitCommits:     in.GitCommits,
+		ArchNodes:      cleanStringSlice(in.ArchNodes),
 		Tags:           in.Tags,
 		CreatedBy:      createdBy,
 		CreatedAt:      now,
@@ -1513,6 +1571,7 @@ func (s *Store) CreateTask(in CreateTaskInput) (model.Task, error) {
 // TaskPatch updates mutable fields of a task.
 type TaskPatch struct {
 	GoalID           *string              `json:"goal_id,omitempty"`
+	ParentTask       *string              `json:"parent_task,omitempty"`
 	Title            *string              `json:"title,omitempty"`
 	Status           *model.TaskStatus    `json:"status,omitempty"`
 	Priority         *string              `json:"priority,omitempty"`
@@ -1522,6 +1581,7 @@ type TaskPatch struct {
 	AddCodeFiles     []model.CodeFileRef  `json:"add_code_files,omitempty"`
 	GitCommits       *[]string            `json:"git_commits,omitempty"`
 	AddGitCommits    []string             `json:"add_git_commits,omitempty"`
+	ArchNodes        *[]string            `json:"arch_nodes,omitempty"`
 	Tags             *[]string            `json:"tags,omitempty"`
 	Body             *string              `json:"body,omitempty"`
 	ProgressNote     string               `json:"progress_note,omitempty"`
@@ -1553,6 +1613,25 @@ func (s *Store) UpdateTask(id string, patch TaskPatch) (model.Task, error) {
 
 	if patch.GoalID != nil {
 		t.GoalID = strings.TrimSpace(*patch.GoalID)
+	}
+	if patch.ParentTask != nil {
+		nextParent := strings.TrimSpace(*patch.ParentTask)
+		if nextParent != "" {
+			if nextParent == id {
+				return model.Task{}, fmt.Errorf("%w: task %s cannot be its own parent_task", ErrInvalidInput, id)
+			}
+			pt, ok := findTask(snap.Tasks, nextParent)
+			if !ok {
+				return model.Task{}, fmt.Errorf("%w: unknown parent_task %s", ErrInvalidInput, nextParent)
+			}
+			if isTaskDescendant(snap.Tasks, id, nextParent) {
+				return model.Task{}, fmt.Errorf("%w: setting parent_task=%s on %s would create a cycle", ErrInvalidInput, nextParent, id)
+			}
+			if patch.GoalID == nil && pt.GoalID != "" {
+				t.GoalID = pt.GoalID
+			}
+		}
+		t.ParentTask = nextParent
 	}
 	if patch.Title != nil {
 		t.Title = strings.TrimSpace(*patch.Title)
@@ -1608,6 +1687,9 @@ func (s *Store) UpdateTask(id string, patch TaskPatch) (model.Task, error) {
 	}
 	if patch.Tags != nil {
 		t.Tags = *patch.Tags
+	}
+	if patch.ArchNodes != nil {
+		t.ArchNodes = cleanStringSlice(*patch.ArchNodes)
 	}
 	if patch.Body != nil {
 		body = *patch.Body
@@ -1979,6 +2061,18 @@ func (s *Store) DeleteTask(id string) error {
 	if err := os.Remove(existing.FilePath); err != nil {
 		return err
 	}
+	// Re-parent direct child subtasks to the deleted task's parent to avoid dangling parent_task links
+	for _, ct := range snap.Tasks {
+		if ct.ParentTask == id {
+			parsed, body, err := protocol.ParseMarkdownFile[model.Task](ct.FilePath)
+			if err == nil {
+				parsed.ParentTask = existing.ParentTask
+				parsed.LastActivityAt = s.now().UTC().Truncate(time.Second)
+				parsed.Revision++
+				_ = protocol.WriteMarkdownFile(ct.FilePath, parsed, body)
+			}
+		}
+	}
 	newSnap, err := s.reload(false)
 	if err != nil {
 		return err
@@ -2197,6 +2291,239 @@ func findTask(tasks []model.Task, id string) (model.Task, bool) {
 	return model.Task{}, false
 }
 
+// enrichHierarchy populates Goal (Depth, AncestorIDs, ChildGoalCount, rolled-up Progress)
+// and Task (Depth, ParentTaskTitle, SubtaskCount, SubtaskProgress) metadata in place.
+// Returns the count of completed goals (including rolled-up completion).
+func enrichHierarchy(goals []model.Goal, tasks []model.Task) int {
+	// 1. Task hierarchy enrichment
+	taskIndex := make(map[string]int, len(tasks))
+	childTasks := make(map[string][]int)
+	for i := range tasks {
+		taskIndex[tasks[i].ID] = i
+	}
+	for i := range tasks {
+		p := tasks[i].ParentTask
+		if p != "" && p != tasks[i].ID {
+			if pIdx, ok := taskIndex[p]; ok {
+				tasks[i].ParentTaskTitle = tasks[pIdx].Title
+				childTasks[p] = append(childTasks[p], i)
+				continue
+			}
+		}
+		tasks[i].ParentTaskTitle = ""
+	}
+	for i := range tasks {
+		// Depth (cycle-safe)
+		depth := 0
+		seen := map[string]bool{tasks[i].ID: true}
+		cur := tasks[i].ParentTask
+		for cur != "" && !seen[cur] {
+			pIdx, ok := taskIndex[cur]
+			if !ok {
+				break
+			}
+			seen[cur] = true
+			depth++
+			cur = tasks[pIdx].ParentTask
+		}
+		tasks[i].Depth = depth
+		tasks[i].SubtaskCount = len(childTasks[tasks[i].ID])
+
+		// Descendant subtasks roll-up (cycle-safe BFS)
+		if len(childTasks[tasks[i].ID]) > 0 {
+			var desc []model.Task
+			vis := map[string]bool{tasks[i].ID: true}
+			queue := append([]int{}, childTasks[tasks[i].ID]...)
+			for len(queue) > 0 {
+				idx := queue[0]
+				queue = queue[1:]
+				tid := tasks[idx].ID
+				if vis[tid] {
+					continue
+				}
+				vis[tid] = true
+				desc = append(desc, tasks[idx])
+				queue = append(queue, childTasks[tid]...)
+			}
+			if len(desc) > 0 {
+				prog := model.ComputeGoalProgress(desc)
+				tasks[i].SubtaskProgress = &prog
+			} else {
+				tasks[i].SubtaskProgress = nil
+			}
+		} else {
+			tasks[i].SubtaskProgress = nil
+		}
+	}
+
+	// 2. Goal hierarchy enrichment & rolled-up progress
+	goalIndex := make(map[string]int, len(goals))
+	childGoals := make(map[string][]int)
+	for i := range goals {
+		goalIndex[goals[i].ID] = i
+	}
+	for i := range goals {
+		p := goals[i].ParentGoal
+		if p != "" && p != goals[i].ID {
+			if _, ok := goalIndex[p]; ok {
+				childGoals[p] = append(childGoals[p], i)
+			}
+		}
+	}
+
+	tasksByGoal := make(map[string][]model.Task)
+	for _, t := range tasks {
+		tasksByGoal[t.GoalID] = append(tasksByGoal[t.GoalID], t)
+	}
+
+	completedGoals := 0
+	for i := range goals {
+		gID := goals[i].ID
+		// Ancestors & Depth (cycle-safe)
+		var revAnc []string
+		seen := map[string]bool{gID: true}
+		cur := goals[i].ParentGoal
+		for cur != "" && !seen[cur] {
+			pIdx, ok := goalIndex[cur]
+			if !ok {
+				break
+			}
+			seen[cur] = true
+			revAnc = append(revAnc, cur)
+			cur = goals[pIdx].ParentGoal
+		}
+		for l, r := 0, len(revAnc)-1; l < r; l, r = l+1, r-1 {
+			revAnc[l], revAnc[r] = revAnc[r], revAnc[l]
+		}
+		goals[i].AncestorIDs = revAnc
+		goals[i].Depth = len(revAnc)
+		goals[i].ChildGoalCount = len(childGoals[gID])
+
+		// Roll up tasks across this goal and all descendant goals (cycle-safe BFS)
+		var subtreeTasks []model.Task
+		visGoals := map[string]bool{}
+		queue := []string{gID}
+		for len(queue) > 0 {
+			curr := queue[0]
+			queue = queue[1:]
+			if visGoals[curr] {
+				continue
+			}
+			visGoals[curr] = true
+			subtreeTasks = append(subtreeTasks, tasksByGoal[curr]...)
+			for _, cIdx := range childGoals[curr] {
+				queue = append(queue, goals[cIdx].ID)
+			}
+		}
+		goals[i].Progress = model.ComputeGoalProgress(subtreeTasks)
+		if goals[i].Status == model.GoalCompleted || (goals[i].Progress.Total > 0 && goals[i].Progress.Completed == goals[i].Progress.Total) {
+			completedGoals++
+		}
+	}
+	return completedGoals
+}
+
+func collectGoalSubtreeIDs(goals []model.Goal, rootID string) map[string]bool {
+	children := make(map[string][]string)
+	for _, g := range goals {
+		if g.ParentGoal != "" && g.ParentGoal != g.ID {
+			children[g.ParentGoal] = append(children[g.ParentGoal], g.ID)
+		}
+	}
+	out := map[string]bool{}
+	queue := []string{rootID}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if out[cur] {
+			continue
+		}
+		out[cur] = true
+		queue = append(queue, children[cur]...)
+	}
+	return out
+}
+
+func orderGoalsHierarchically(goals []model.Goal) []model.Goal {
+	goalMap := make(map[string]model.Goal, len(goals))
+	children := make(map[string][]model.Goal)
+	var roots []model.Goal
+	for _, g := range goals {
+		goalMap[g.ID] = g
+	}
+	for _, g := range goals {
+		if g.ParentGoal != "" && g.ParentGoal != g.ID {
+			if _, ok := goalMap[g.ParentGoal]; ok {
+				children[g.ParentGoal] = append(children[g.ParentGoal], g)
+				continue
+			}
+		}
+		roots = append(roots, g)
+	}
+	out := make([]model.Goal, 0, len(goals))
+	visited := make(map[string]bool, len(goals))
+	var walk func(g model.Goal)
+	walk = func(g model.Goal) {
+		if visited[g.ID] {
+			return
+		}
+		visited[g.ID] = true
+		out = append(out, g)
+		for _, ch := range children[g.ID] {
+			walk(ch)
+		}
+	}
+	for _, r := range roots {
+		walk(r)
+	}
+	for _, g := range goals {
+		walk(g)
+	}
+	return out
+}
+
+func isGoalDescendant(goals []model.Goal, ancestorID, candidateID string) bool {
+	goalMap := make(map[string]model.Goal, len(goals))
+	for _, g := range goals {
+		goalMap[g.ID] = g
+	}
+	seen := map[string]bool{}
+	cur := candidateID
+	for cur != "" && !seen[cur] {
+		if cur == ancestorID {
+			return true
+		}
+		seen[cur] = true
+		g, ok := goalMap[cur]
+		if !ok {
+			break
+		}
+		cur = g.ParentGoal
+	}
+	return false
+}
+
+func isTaskDescendant(tasks []model.Task, ancestorID, candidateID string) bool {
+	taskMap := make(map[string]model.Task, len(tasks))
+	for _, t := range tasks {
+		taskMap[t.ID] = t
+	}
+	seen := map[string]bool{}
+	cur := candidateID
+	for cur != "" && !seen[cur] {
+		if cur == ancestorID {
+			return true
+		}
+		seen[cur] = true
+		t, ok := taskMap[cur]
+		if !ok {
+			break
+		}
+		cur = t.ParentTask
+	}
+	return false
+}
+
 func resolveInitialAssignedBy(assignee, createdBy string, autoClaim bool) string {
 	if assignee == "" {
 		return ""
@@ -2220,6 +2547,20 @@ func appendUniqueString(list []string, val string) []string {
 		}
 	}
 	return append(list, val)
+}
+
+func cleanStringSlice(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		v = strings.TrimSpace(v)
+		if v != "" {
+			out = appendUniqueString(out, v)
+		}
+	}
+	return out
 }
 
 func appendUniqueCodeFile(list []model.CodeFileRef, ref model.CodeFileRef) []model.CodeFileRef {
@@ -2273,6 +2614,7 @@ func seedSampleData(st *Store) error {
 		Title:          "构建 Agent 接入层（MCP + CLI + 自动认领）",
 		Status:         model.GoalActive,
 		Order:          2,
+		ParentGoal:     "G-001",
 		InheritsFrom:   []string{"G-001"},
 		TimelineBranch: "main",
 		Era:            "Phase 2 · 协同引擎",
@@ -2288,6 +2630,7 @@ func seedSampleData(st *Store) error {
 		Title:          "Web 看板、泳道与分支时间线 UI",
 		Status:         model.GoalActive,
 		Order:          3,
+		ParentGoal:     "G-001",
 		InheritsFrom:   []string{"G-001"},
 		TimelineBranch: "timeline-ui",
 		Era:            "Phase 2 · 可视化分支",
@@ -2395,6 +2738,20 @@ func seedSampleData(st *Store) error {
 		_, _ = st.Reload()
 	}
 
+	_, err = st.CreateTask(CreateTaskInput{
+		ID:         "T-006",
+		GoalID:     "G-002",
+		ParentTask: "T-002",
+		Title:      "实现 MCP 多层目标与子任务工具（update_goal / parent_task）",
+		Priority:   "P1",
+		CreatedBy:  "codex-backend",
+		Assignee:   "codex-backend",
+		Tags:       []string{"mcp", "hierarchy"},
+	})
+	if err != nil {
+		return err
+	}
+
 	_, _ = st.PostComm(PostCommInput{
 		TaskID:    "T-002",
 		GoalID:    "G-002",
@@ -2402,6 +2759,18 @@ func seedSampleData(st *Store) error {
 		ToAgent:   "pi-frontend",
 		Kind:      model.CommHandoff,
 		Body:      "存储层协议已定稿（T-001 已完成），请前端基于 `/api/v1/board` 与 `/api/v1/graph/timeline` 对接渲染。",
+	})
+
+	_, _ = st.SaveArchitecture(SaveArchitectureInput{
+		ID:    "architecture",
+		Title: "系统架构设计",
+		Nodes: map[string]model.ArchNodeBinding{
+			"yaml_parser": {Label: "YAML Frontmatter 解析与原子存储", Tasks: []string{"T-001"}},
+			"mcp_layer":   {Label: "MCP Server 与自动认领引擎", Goals: []string{"G-002"}},
+			"web_ui":      {Label: "Web 极客看板与可视化 UI", Goals: []string{"G-003"}},
+			"release_hub": {Label: "分支合并与端到端验收", Goals: []string{"G-004"}},
+		},
+		Mermaid: "flowchart TB\n  web_ui[\"Web 极客看板与可视化 UI\"] --> mcp_layer[\"MCP Server 与自动认领引擎\"]\n  mcp_layer --> yaml_parser[\"YAML Frontmatter 解析与原子存储\"]\n  mcp_layer --> release_hub[\"分支合并与端到端验收\"]\n  web_ui --> release_hub",
 	})
 
 	return nil

@@ -39,9 +39,10 @@ func RenderAgentPrompt(proj model.ProjectIndex) string {
 
 - **项目范围根目录（Scope）**：由入口索引文件（`+"`project-board.index.md`"+`）的 `+"`scope`"+` 字段定义，默认即索引文件所在目录。
 - **看板数据目录**：`+"`%s/`"+`
-  - `+"`goals/<G-xxx>.md`"+`：项目分目标（支持 `+"`parent_goal`"+` 树形层级与 `+"`inherits_from`"+` 漫威时间线继承分支/汇合）
-  - `+"`tasks/<T-xxx>.md`"+`：具体任务卡（严格携带 YAML Frontmatter 与进度日志）
+  - `+"`goals/<G-xxx>.md`"+`：项目分目标（支持 `+"`parent_goal`"+` 多层目标树 `+"`G → G → ...`"+` 与 `+"`inherits_from`"+` 漫威时间线继承分支/汇合）
+  - `+"`tasks/<T-xxx>.md`"+`：具体任务卡（支持 `+"`parent_task`"+` 多层子任务拆分 `+"`T → T → ...`"+`，严格携带 YAML Frontmatter 与进度日志）
   - `+"`comms/<M-YYYYMMDD-HHMMSS-agent>.md`"+`：Agent 之间的交接、提问、认领通知与评审记录
+  - `+"`architecture.md`"+`（及可选 `+"`architectures/*.md`"+`）：Mermaid 架构设计图，支持通过 `+"`nodes`"+` 字段与 Goal/Task 的 `+"`arch_nodes`"+` 字段双向联动开发进度着色
 
 ### 已注册 Agent
 %s
@@ -49,8 +50,8 @@ func RenderAgentPrompt(proj model.ProjectIndex) string {
 
 ## 2. 强制接入方式（优先顺序）
 
-1. **优先使用 MCP 工具**（若已接入 `+"`pboard mcp`"+`）：调用 `+"`get_board`"+`、`+"`list_pending_tasks`"+`、`+"`create_goal`"+`、`+"`create_task`"+`、`+"`claim_task`"+`、`+"`update_task`"+`、`+"`complete_task`"+`、`+"`post_comm`"+`、`+"`list_comms`"+`。
-2. **其次使用 CLI 命令**：`+"`pboard task claim T-001 --agent <your-id>`"+`、`+"`pboard task create ... --auto-claim`"+`、`+"`pboard comm post ...`"+`。
+1. **优先使用 MCP 工具**（若已接入 `+"`pboard mcp`"+`）：调用 `+"`get_board`"+`、`+"`get_tree`"+`、`+"`list_pending_tasks`"+`、`+"`create_goal`"+`、`+"`update_goal`"+`、`+"`create_task`"+`、`+"`claim_task`"+`、`+"`update_task`"+`、`+"`complete_task`"+`、`+"`post_comm`"+`、`+"`list_comms`"+`。
+2. **其次使用 CLI 命令**：`+"`pboard goal create --parent G-001 ...`"+`、`+"`pboard task create --parent T-001 ... --auto-claim`"+`、`+"`pboard task claim T-001 --agent <your-id>`"+`、`+"`pboard comm post ...`"+`。
 3. **直接读写文件（兜底）**：严格遵守第 3 节 YAML Frontmatter 格式，修改后运行 `+"`pboard validate`"+` 确保零错误。
 
 ---
@@ -70,6 +71,7 @@ inherits_from: ["G-001"]      # 可选：漫威时间线前置继承分目标 ID
 timeline_branch: "main"       # 时间线分支名：主时间线固定为 "main"，分叉用如 "timeline-ui"
 era: "Phase 2"                # 可选：阶段/纪元分组
 owner_agent: "agent-backend"
+arch_nodes: ["mcp_layer"]     # 可选：绑定架构图 Mermaid 节点 ID（自动联动架构图开发进度着色）
 tags: ["backend"]
 created_by: "agent-architect"
 created_at: 2026-12-22T09:00:00Z
@@ -93,6 +95,7 @@ updated_at: 2026-12-22T09:00:00Z
 ---
 id: T-001
 goal_id: G-001
+parent_task: ""               # 可选：父任务 ID，支持多层子任务分支（T → T → ...）
 title: "任务标题"
 status: in_progress           # unassigned | assigned | in_progress | stalled | completed
 priority: P1                  # P0 | P1 | P2 | P3
@@ -106,6 +109,7 @@ code_files:
     lines: "1-120"
 git_commits:
   - "a1b2c3d"
+arch_nodes: ["store_engine"]  # 可选：绑定架构图 Mermaid 节点 ID（完成后自动将该节点着色为已完成）
 tags: ["backend"]
 created_by: "agent-architect"
 created_at: 2026-12-22T09:00:00Z
@@ -144,6 +148,26 @@ read_by: []
 后端 API 已就绪，接口契约位于 `+"`internal/server/handlers.go`"+`，前端可并行对接。
 `+"```"+`
 
+### 3.4 架构设计图文件：`+"`%s/architecture.md`"+`（或 `+"`%s/architectures/<id>.md`"+`）
+
+`+"```markdown"+`
+---
+id: architecture
+title: "系统架构设计"
+nodes:
+  store_engine:
+    label: "原子文件存储引擎"
+    goals: ["G-001"]
+    tasks: ["T-001"]
+---
+
+`+"```mermaid"+`
+flowchart TB
+  store_engine["原子文件存储引擎"] --> api_server["HTTP + SSE + MCP Server"]
+`+"```"+`
+`+"```"+`
+> 节点进度绑定支持双向合并：既可在 `+"`architecture.md`"+` 的 `+"`nodes`"+` 中声明 `+"`goals`/`tasks`"+`，也可直接在 `+"`goals/*.md`"+` 或 `+"`tasks/*.md`"+` 中填写 `+"`arch_nodes: [\"store_engine\"]`"+`。
+
 ---
 
 ## 4. Agent 标准工作流（必读）
@@ -158,7 +182,7 @@ read_by: []
 4. **Git Commit 规范与完成收尾**：
    - Git commit message 推荐包含任务 ID，例如 `+"`feat(T-001): implement atomic store`"+`。
    - 完成后调用 `+"`complete_task`"+` 回填所有 `+"`git_commits`"+` 与 `+"`code_files`"+`，并在需要交接给下游 Agent 时调用 `+"`post_comm(kind=\"handoff\")`"+`。
-`, proj.Title, proj.ID, boardDir, agentList.String(), boardDir, boardDir, stalledHours, boardDir, stalledHours)
+`, proj.Title, proj.ID, boardDir, agentList.String(), boardDir, boardDir, stalledHours, boardDir, boardDir, boardDir, stalledHours)
 }
 
 // RenderAgentsSnippet returns a concise drop-in block for AGENTS.md / CLAUDE.md.

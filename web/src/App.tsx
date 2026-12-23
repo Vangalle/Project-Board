@@ -7,6 +7,7 @@ import {
   Kanban,
   Layers,
   MessageSquare,
+  Network,
   RefreshCw,
   Sparkles,
   Terminal,
@@ -14,7 +15,9 @@ import {
 } from 'lucide-react';
 import { api } from './api';
 import { AgentControlPanel } from './components/AgentControlPanel';
+import { ArchitectureDrawer } from './components/ArchitectureDrawer';
 import { CommsPanel } from './components/CommsPanel';
+import { GoalDrawer } from './components/GoalDrawer';
 import { KanbanView } from './components/KanbanView';
 import { MarvelTimelineView } from './components/MarvelTimelineView';
 import { CreateGoalModal, CreateTaskModal, PromptInspectModal } from './components/Modals';
@@ -25,6 +28,7 @@ import { useBoardData } from './hooks/useBoardData';
 import { useI18n, type I18nKey } from './i18n';
 import type {
   G4Palette,
+  Goal,
   SwimlaneGroupBy,
   Task,
   TaskStatus,
@@ -60,11 +64,36 @@ export default function App() {
   const [palette, setPalette] = useState<G4Palette>(getInitialPalette);
   const [activeTab, setActiveTab] = useState<ViewTab>('kanban');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [selectedGoalId, setSelectedGoalId] = useState<string | null>(null);
   const [showCreateTask, setShowCreateTask] = useState(false);
   const [presetGoalId, setPresetGoalId] = useState<string | undefined>(undefined);
+  const [presetParentTaskId, setPresetParentTaskId] = useState<string | undefined>(undefined);
   const [showCreateGoal, setShowCreateGoal] = useState(false);
+  const [presetParentGoalId, setPresetParentGoalId] = useState<string | undefined>(undefined);
   const [showPromptModal, setShowPromptModal] = useState(false);
   const [showGoalPanel, setShowGoalPanel] = useState(false);
+  const [showArchDrawer, setShowArchDrawer] = useState(false);
+
+  const openCreateTask = (goalId?: string, parentTaskId?: string) => {
+    setPresetGoalId(goalId);
+    setPresetParentTaskId(parentTaskId);
+    setShowCreateTask(true);
+  };
+
+  const openCreateGoal = (parentGoalId?: string) => {
+    setPresetParentGoalId(parentGoalId);
+    setShowCreateGoal(true);
+  };
+
+  const selectTask = (taskId: string) => {
+    setSelectedGoalId(null);
+    setSelectedTaskId(taskId);
+  };
+
+  const selectGoal = (goalId: string) => {
+    setSelectedTaskId(null);
+    setSelectedGoalId(goalId);
+  };
 
   const cfg = G4_PALETTES[palette];
 
@@ -84,9 +113,11 @@ export default function App() {
 
       if (e.key === 'Escape') {
         setSelectedTaskId(null);
+        setSelectedGoalId(null);
         setShowCreateTask(false);
         setShowCreateGoal(false);
         setShowPromptModal(false);
+        setShowArchDrawer(false);
         return;
       }
       if (e.key >= '1' && e.key <= '6') {
@@ -96,10 +127,13 @@ export default function App() {
       }
       if (e.key === 'n' || e.key === 'N') {
         e.preventDefault();
-        setShowCreateTask(true);
+        openCreateTask(undefined, undefined);
       } else if (e.key === 'g' || e.key === 'G') {
         e.preventDefault();
-        setShowCreateGoal(true);
+        openCreateGoal(undefined);
+      } else if (e.key === 'a' || e.key === 'A') {
+        e.preventDefault();
+        setShowArchDrawer((v) => !v);
       } else if (e.key === 'p' || e.key === 'P') {
         e.preventDefault();
         setShowPromptModal((v) => !v);
@@ -117,6 +151,7 @@ export default function App() {
 
   const snap = board.snapshot;
   const selectedTask: Task | null = snap?.tasks.find((t) => t.id === selectedTaskId) || null;
+  const selectedGoal: Goal | null = snap?.goals.find((g) => g.id === selectedGoalId) || null;
 
   const handleQuickAssign = async (taskId: string, agentId: string) => {
     try {
@@ -377,6 +412,33 @@ export default function App() {
             </button>
 
             <button
+              onClick={() => setShowArchDrawer((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 border font-semibold transition cursor-pointer hover:bg-white/10"
+              style={{
+                borderColor: showArchDrawer ? cfg.accent : cfg.borderStrong,
+                backgroundColor: showArchDrawer ? cfg.accentSoft : 'transparent',
+                color: showArchDrawer ? cfg.accentText : cfg.textPrimary,
+              }}
+              title={t('archBtnTooltip')}
+            >
+              <Network className="w-3.5 h-3.5" style={{ color: cfg.info }} />
+              <span>{t('archBtn')}</span>
+              {snap.architectures?.[0]?.summary?.total_nodes > 0 && (
+                <span
+                  className="text-[10px] px-1 border"
+                  style={{
+                    borderColor: `${cfg.success}66`,
+                    color: cfg.successText,
+                    backgroundColor: `${cfg.success}14`,
+                  }}
+                >
+                  {snap.architectures[0].summary.completed_nodes}/
+                  {snap.architectures[0].summary.total_nodes}
+                </span>
+              )}
+            </button>
+
+            <button
               onClick={() => setShowPromptModal(true)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 border font-semibold transition cursor-pointer hover:bg-white/10"
               style={{ borderColor: cfg.borderStrong, color: cfg.textPrimary }}
@@ -489,13 +551,10 @@ export default function App() {
             goals={snap.goals}
             agents={snap.project.agents || []}
             palette={palette}
-            onSelectTask={(t) => setSelectedTaskId(t.id)}
+            onSelectTask={(t) => selectTask(t.id)}
             onQuickAssign={handleQuickAssign}
             onDropStatus={handleDropStatus}
-            onOpenCreateTask={(gid) => {
-              setPresetGoalId(gid);
-              setShowCreateTask(true);
-            }}
+            onOpenCreateTask={(gid) => openCreateTask(gid, undefined)}
           />
         )}
         {activeTab === 'swimlanes' && board.swimlanes && (
@@ -505,7 +564,9 @@ export default function App() {
             groupBy={board.groupBy}
             palette={palette}
             onChangeGroupBy={board.setGroupBy}
-            onSelectTask={(t) => setSelectedTaskId(t.id)}
+            onSelectTask={(t) => selectTask(t.id)}
+            onSelectGoal={(gid) => selectGoal(gid)}
+            onBranchChildGoal={(pgid) => openCreateGoal(pgid)}
             onQuickAssign={handleQuickAssign}
             onDropCell={handleDropSwimlaneCell}
           />
@@ -515,8 +576,10 @@ export default function App() {
             timeline={board.timeline}
             agents={snap.project.agents || []}
             palette={palette}
-            onSelectTask={(tid) => setSelectedTaskId(tid)}
-            onCreateGoal={() => setShowCreateGoal(true)}
+            onSelectTask={(tid) => selectTask(tid)}
+            onSelectGoal={(gid) => selectGoal(gid)}
+            onCreateGoal={(pgid) => openCreateGoal(pgid)}
+            onCreateTask={(gid) => openCreateTask(gid, undefined)}
           />
         )}
         {activeTab === 'tree' && board.tree && (
@@ -524,7 +587,10 @@ export default function App() {
             tree={board.tree}
             agents={snap.project.agents || []}
             palette={palette}
-            onSelectTask={(tid) => setSelectedTaskId(tid)}
+            onSelectTask={(tid) => selectTask(tid)}
+            onSelectGoal={(gid) => selectGoal(gid)}
+            onCreateChildGoal={(pgid) => openCreateGoal(pgid)}
+            onCreateChildTask={(gid, ptid) => openCreateTask(gid, ptid)}
           />
         )}
         {activeTab === 'comms' && (
@@ -537,7 +603,7 @@ export default function App() {
               await api.postComm(payload);
               await board.refreshAll();
             }}
-            onSelectTask={(tid) => setSelectedTaskId(tid)}
+            onSelectTask={(tid) => selectTask(tid)}
           />
         )}
         {activeTab === 'agents' && (
@@ -550,14 +616,66 @@ export default function App() {
         )}
       </main>
 
+      {/* Floating Right-Side Mermaid Architecture Panel */}
+      {showArchDrawer && (
+        <ArchitectureDrawer
+          architectures={snap.architectures || []}
+          goals={snap.goals}
+          tasks={snap.tasks}
+          palette={palette}
+          onClose={() => setShowArchDrawer(false)}
+          onSelectGoal={(gid) => selectGoal(gid)}
+          onSelectTask={(tid) => selectTask(tid)}
+          onSaveArchitecture={async (payload) => {
+            const saved = await api.saveArchitecture(payload);
+            await board.refreshAll();
+            return saved;
+          }}
+          onDeleteArchitecture={async (id) => {
+            await api.deleteArchitecture(id);
+            await board.refreshAll();
+          }}
+        />
+      )}
+
       {/* Overlays */}
+      {selectedGoal && (
+        <GoalDrawer
+          goal={selectedGoal}
+          goals={snap.goals}
+          tasks={snap.tasks}
+          architectures={snap.architectures || []}
+          agents={snap.project.agents || []}
+          palette={palette}
+          onClose={() => setSelectedGoalId(null)}
+          onSelectGoal={(gid) => selectGoal(gid)}
+          onSelectTask={(tid) => selectTask(tid)}
+          onBranchChildGoal={(pg) => openCreateGoal(pg.id)}
+          onBranchChildTask={(gid) => openCreateTask(gid, undefined)}
+          onUpdateGoal={async (gid, patch) => {
+            await api.updateGoal(gid, patch);
+            await board.refreshAll();
+          }}
+          onDeleteGoal={async (gid) => {
+            await api.deleteGoal(gid);
+            await board.refreshAll();
+          }}
+        />
+      )}
+
       {selectedTask && (
         <TaskDrawer
           task={selectedTask}
+          goals={snap.goals}
+          tasks={snap.tasks}
+          architectures={snap.architectures || []}
           agents={snap.project.agents || []}
           comms={snap.comms || []}
           palette={palette}
           onClose={() => setSelectedTaskId(null)}
+          onSelectTask={(tid) => selectTask(tid)}
+          onSelectGoal={(gid) => selectGoal(gid)}
+          onBranchSubtask={(tk) => openCreateTask(tk.goal_id, tk.id)}
           onAssign={async (tid, aid) => {
             await api.assignTask(tid, aid, 'user');
             await board.refreshAll();
@@ -588,8 +706,10 @@ export default function App() {
       {showCreateTask && (
         <CreateTaskModal
           goals={snap.goals}
+          tasks={snap.tasks}
           agents={snap.project.agents || []}
           presetGoalId={presetGoalId}
+          presetParentTaskId={presetParentTaskId}
           palette={palette}
           onClose={() => setShowCreateTask(false)}
           onCreated={board.refreshAll}
@@ -600,6 +720,7 @@ export default function App() {
         <CreateGoalModal
           goals={snap.goals}
           agents={snap.project.agents || []}
+          presetParentGoalId={presetParentGoalId}
           palette={palette}
           onClose={() => setShowCreateGoal(false)}
           onCreated={board.refreshAll}

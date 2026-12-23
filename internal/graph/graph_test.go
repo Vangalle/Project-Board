@@ -71,3 +71,75 @@ func TestBuildTreeAndMarvelTimeline(t *testing.T) {
 		t.Fatalf("expected 4 inheritance edges, got %d", len(tl.Edges))
 	}
 }
+
+func TestMultiLevelGoalAndTaskBranchingTree(t *testing.T) {
+	snap := model.BoardSnapshot{
+		Version: 2,
+		Project: model.ProjectIndex{
+			ID:     "proj-deep",
+			Title:  "Multi-Level Branching Project",
+			Status: "active",
+		},
+		Goals: []model.Goal{
+			{ID: "G-001", Title: "Level 1 Goal", Status: model.GoalActive, Order: 1, TimelineBranch: "main"},
+			{ID: "G-002", Title: "Level 2 Sub-Goal", Status: model.GoalActive, Order: 2, ParentGoal: "G-001", TimelineBranch: "main"},
+			{ID: "G-003", Title: "Level 3 Sub-Sub-Goal", Status: model.GoalActive, Order: 3, ParentGoal: "G-002", TimelineBranch: "sub-branch"},
+		},
+		Tasks: []model.Task{
+			{ID: "T-001", GoalID: "G-003", Title: "Root Task", EffectiveStatus: model.StatusInProgress, Depth: 0, SubtaskCount: 1},
+			{ID: "T-002", GoalID: "G-003", ParentTask: "T-001", Title: "Sub-Task L1", EffectiveStatus: model.StatusInProgress, Depth: 1, SubtaskCount: 2},
+			{ID: "T-003", GoalID: "G-003", ParentTask: "T-002", Title: "Sub-Task L2a", EffectiveStatus: model.StatusCompleted, Depth: 2},
+			{ID: "T-004", GoalID: "G-003", ParentTask: "T-002", Title: "Sub-Task L2b", EffectiveStatus: model.StatusUnassigned, Depth: 2},
+		},
+	}
+
+	tree := graph.BuildTree(snap)
+	// Project -> G-001 -> G-002 -> G-003 -> T-001 -> T-002 -> [T-003, T-004]
+	if len(tree.Root.Children) != 1 {
+		t.Fatalf("expected 1 root goal, got %d", len(tree.Root.Children))
+	}
+	g1 := tree.Root.Children[0]
+	if g1.ID != "G-001" || g1.Progress.Total != 4 || g1.Progress.Completed != 1 || g1.Progress.Percent != 25 {
+		t.Fatalf("expected G-001 rollup 1/4 (25%%), got %+v", g1.Progress)
+	}
+	if len(g1.Children) != 1 || g1.Children[0].ID != "G-002" {
+		t.Fatalf("expected G-002 under G-001, got %+v", g1.Children)
+	}
+	g2 := g1.Children[0]
+	if len(g2.Children) != 1 || g2.Children[0].ID != "G-003" {
+		t.Fatalf("expected G-003 under G-002, got %+v", g2.Children)
+	}
+	g3 := g2.Children[0]
+	if len(g3.Children) != 1 || g3.Children[0].ID != "T-001" {
+		t.Fatalf("expected single root task T-001 under G-003, got %+v", g3.Children)
+	}
+	t1 := g3.Children[0]
+	if t1.SubtaskProgress == nil || t1.SubtaskProgress.Total != 3 || t1.SubtaskProgress.Completed != 1 {
+		t.Fatalf("expected T-001 subtask progress 1/3, got %+v", t1.SubtaskProgress)
+	}
+	if len(t1.Children) != 1 || t1.Children[0].ID != "T-002" {
+		t.Fatalf("expected T-002 under T-001, got %+v", t1.Children)
+	}
+	t2 := t1.Children[0]
+	if t2.SubtaskProgress == nil || t2.SubtaskProgress.Total != 2 || t2.SubtaskProgress.Completed != 1 || t2.SubtaskProgress.Percent != 50 {
+		t.Fatalf("expected T-002 subtask progress 1/2 (50%%), got %+v", t2.SubtaskProgress)
+	}
+	if len(t2.Children) != 2 || t2.Children[0].ID != "T-003" || t2.Children[1].ID != "T-004" {
+		t.Fatalf("expected [T-003, T-004] under T-002, got %+v", t2.Children)
+	}
+
+	// Timeline should also carry parent_goal / child_goal_ids and DFS-ordered tasks
+	tl := graph.BuildTimeline(snap)
+	var g3Node *graph.TimelineNode
+	for i := range tl.Nodes {
+		if tl.Nodes[i].ID == "G-003" {
+			g3Node = &tl.Nodes[i]
+		}
+	}
+	if g3Node == nil || g3Node.ParentGoal != "G-002" {
+		t.Fatalf("expected timeline G-003 parent_goal=G-002, got %+v", g3Node)
+	}
+	if len(g3Node.Tasks) != 4 || g3Node.Tasks[0].ID != "T-001" || g3Node.Tasks[1].ID != "T-002" {
+		t.Fatalf("expected DFS ordered tasks in timeline node, got %+v", g3Node.Tasks)
+	}
+}

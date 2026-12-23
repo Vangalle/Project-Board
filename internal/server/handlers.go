@@ -175,15 +175,22 @@ func (s *Server) handleGetGoal(w http.ResponseWriter, r *http.Request) {
 	snap := s.store.Snapshot()
 	for _, g := range snap.Goals {
 		if g.ID == id {
-			var tasks []model.Task
+			tasks := []model.Task{}
 			for _, t := range snap.Tasks {
 				if t.GoalID == id {
 					tasks = append(tasks, t)
 				}
 			}
+			childGoals := []model.Goal{}
+			for _, cg := range snap.Goals {
+				if cg.ParentGoal == id {
+					childGoals = append(childGoals, cg)
+				}
+			}
 			writeJSON(w, http.StatusOK, map[string]any{
-				"goal":  g,
-				"tasks": tasks,
+				"goal":        g,
+				"child_goals": childGoals,
+				"tasks":       tasks,
 			})
 			return
 		}
@@ -232,12 +239,16 @@ func (s *Server) handleDeleteGoal(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 	snap := s.store.Snapshot()
 	goalID := r.URL.Query().Get("goal_id")
+	parentTask := r.URL.Query().Get("parent_task")
 	agentID := r.URL.Query().Get("agent_id")
 	statusFilter := model.TaskStatus(r.URL.Query().Get("status"))
 
 	var out []model.Task
 	for _, t := range snap.Tasks {
 		if goalID != "" && t.GoalID != goalID {
+			continue
+		}
+		if parentTask != "" && t.ParentTask != parentTask {
 			continue
 		}
 		if agentID != "" && t.Assignee != agentID {
@@ -262,15 +273,22 @@ func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 	snap := s.store.Snapshot()
 	for _, t := range snap.Tasks {
 		if t.ID == id {
-			var comms []model.CommMessage
+			comms := []model.CommMessage{}
 			for _, c := range snap.Comms {
 				if c.TaskID == id {
 					comms = append(comms, c)
 				}
 			}
+			subtasks := []model.Task{}
+			for _, st := range snap.Tasks {
+				if st.ParentTask == id {
+					subtasks = append(subtasks, st)
+				}
+			}
 			writeJSON(w, http.StatusOK, map[string]any{
-				"task":  t,
-				"comms": comms,
+				"task":     t,
+				"subtasks": subtasks,
+				"comms":    comms,
 			})
 			return
 		}
@@ -481,6 +499,41 @@ func (s *Server) handleMarkCommRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, msg)
+}
+
+func (s *Server) handleListArchitectures(w http.ResponseWriter, r *http.Request) {
+	snap := s.store.Snapshot()
+	archs := snap.Architectures
+	if archs == nil {
+		archs = []model.ArchitectureDoc{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"version":       snap.Version,
+		"architectures": archs,
+	})
+}
+
+func (s *Server) handleSaveArchitecture(w http.ResponseWriter, r *http.Request) {
+	var in store.SaveArchitectureInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeBadRequest(w, err.Error())
+		return
+	}
+	doc, err := s.store.SaveArchitecture(in)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, doc)
+}
+
+func (s *Server) handleDeleteArchitecture(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if err := s.store.DeleteArchitecture(id); err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func decodeJSON(r *http.Request, dst any) error {

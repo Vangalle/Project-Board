@@ -84,7 +84,7 @@ func New(s *store.Store) *mcp.Server {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_tree",
-		Description: "Get the hierarchical tree graph: Project -> Sub-Goals -> Tasks with roll-up completion percentages.",
+		Description: "Get the multi-level hierarchical tree graph: Project -> Goals -> Sub-Goals -> Tasks -> Sub-Tasks with roll-up completion percentages.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, any, error) {
 		return nil, graph.BuildTree(s.Snapshot()), nil
 	})
@@ -128,12 +128,13 @@ func New(s *store.Store) *mcp.Server {
 		TimelineBranch string   `json:"timeline_branch,omitempty" jsonschema:"Timeline branch lane name (default: main)"`
 		Era            string   `json:"era,omitempty" jsonschema:"Optional phase or era label"`
 		OwnerAgent     string   `json:"owner_agent,omitempty" jsonschema:"Responsible agent ID"`
+		ArchNodes      []string `json:"arch_nodes,omitempty" jsonschema:"Optional Mermaid architecture node IDs bound to this goal"`
 		CreatedBy      string   `json:"created_by,omitempty" jsonschema:"Creator agent ID"`
 		Body           string   `json:"body,omitempty" jsonschema:"Markdown description of the sub-goal"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "create_goal",
-		Description: "Autonomously create a new sub-goal markdown file under goals/.",
+		Description: "Autonomously create a new sub-goal markdown file under goals/. Set parent_goal to branch nested sub-goals (G -> G -> ...) and arch_nodes to link Mermaid architecture nodes.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in createGoalInput) (*mcp.CallToolResult, model.Goal, error) {
 		g, err := s.CreateGoal(store.CreateGoalInput{
 			ID:             in.ID,
@@ -143,15 +144,51 @@ func New(s *store.Store) *mcp.Server {
 			TimelineBranch: in.TimelineBranch,
 			Era:            in.Era,
 			OwnerAgent:     in.OwnerAgent,
+			ArchNodes:      in.ArchNodes,
 			CreatedBy:      in.CreatedBy,
 			Body:           in.Body,
 		})
 		return nil, g, err
 	})
 
+	type updateGoalInput struct {
+		GoalID         string    `json:"goal_id" jsonschema:"Goal ID to update (e.g. G-002)"`
+		Title          *string   `json:"title,omitempty" jsonschema:"Optional new title"`
+		Status         *string   `json:"status,omitempty" jsonschema:"Optional new status: planned, active, completed, archived"`
+		ParentGoal     *string   `json:"parent_goal,omitempty" jsonschema:"Optional new parent goal ID (empty string moves to project root)"`
+		InheritsFrom   *[]string `json:"inherits_from,omitempty" jsonschema:"Optional replacement predecessor goal IDs for Marvel timeline"`
+		TimelineBranch *string   `json:"timeline_branch,omitempty" jsonschema:"Optional timeline branch name"`
+		Era            *string   `json:"era,omitempty" jsonschema:"Optional era label"`
+		OwnerAgent     *string   `json:"owner_agent,omitempty" jsonschema:"Optional owner agent ID"`
+		ArchNodes      *[]string `json:"arch_nodes,omitempty" jsonschema:"Optional replacement Mermaid architecture node IDs bound to this goal"`
+		Body           *string   `json:"body,omitempty" jsonschema:"Optional replacement markdown body"`
+	}
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "update_goal",
+		Description: "Update an existing sub-goal's metadata, parent_goal hierarchy, inherits_from timeline links, arch_nodes bindings, status, or description.",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in updateGoalInput) (*mcp.CallToolResult, model.Goal, error) {
+		patch := store.GoalPatch{
+			Title:          in.Title,
+			ParentGoal:     in.ParentGoal,
+			InheritsFrom:   in.InheritsFrom,
+			TimelineBranch: in.TimelineBranch,
+			Era:            in.Era,
+			OwnerAgent:     in.OwnerAgent,
+			ArchNodes:      in.ArchNodes,
+			Body:           in.Body,
+		}
+		if in.Status != nil {
+			st := model.GoalStatus(*in.Status)
+			patch.Status = &st
+		}
+		g, err := s.UpdateGoal(in.GoalID, patch)
+		return nil, g, err
+	})
+
 	type createTaskInput struct {
 		ID           string              `json:"id,omitempty" jsonschema:"Optional task ID (auto-generated as T-xxx if omitted)"`
-		GoalID       string              `json:"goal_id" jsonschema:"Parent sub-goal ID (e.g. G-001)"`
+		GoalID       string              `json:"goal_id,omitempty" jsonschema:"Parent sub-goal ID (e.g. G-001; auto-inherited if parent_task is provided)"`
+		ParentTask   string              `json:"parent_task,omitempty" jsonschema:"Optional parent task ID to create a multi-level sub-task (T -> T -> ...)"`
 		Title        string              `json:"title" jsonschema:"Task title"`
 		Priority     string              `json:"priority,omitempty" jsonschema:"Priority: P0, P1, P2, or P3"`
 		Assignee     string              `json:"assignee,omitempty" jsonschema:"Optional target agent ID"`
@@ -160,16 +197,18 @@ func New(s *store.Store) *mcp.Server {
 		LeaseMinutes int                 `json:"lease_minutes,omitempty" jsonschema:"Optional claim lease duration in minutes"`
 		DependsOn    []string            `json:"depends_on,omitempty" jsonschema:"Optional prerequisite task IDs"`
 		CodeFiles    []model.CodeFileRef `json:"code_files,omitempty" jsonschema:"Optional linked code files"`
+		ArchNodes    []string            `json:"arch_nodes,omitempty" jsonschema:"Optional Mermaid architecture node IDs bound to this task"`
 		Tags         []string            `json:"tags,omitempty" jsonschema:"Optional tags"`
 		Body         string              `json:"body,omitempty" jsonschema:"Markdown task description and acceptance criteria"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "create_task",
-		Description: "Create a new task markdown file under tasks/. Set auto_claim=true to autonomously create and claim it in one atomic step.",
+		Description: "Create a new task markdown file under tasks/. Set parent_task to nest sub-tasks, arch_nodes to link Mermaid architecture nodes, and auto_claim=true to create and claim atomically.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in createTaskInput) (*mcp.CallToolResult, model.Task, error) {
 		t, err := s.CreateTask(store.CreateTaskInput{
 			ID:           in.ID,
 			GoalID:       in.GoalID,
+			ParentTask:   in.ParentTask,
 			Title:        in.Title,
 			Priority:     in.Priority,
 			Assignee:     in.Assignee,
@@ -178,6 +217,7 @@ func New(s *store.Store) *mcp.Server {
 			LeaseMinutes: in.LeaseMinutes,
 			DependsOn:    in.DependsOn,
 			CodeFiles:    in.CodeFiles,
+			ArchNodes:    in.ArchNodes,
 			Tags:         in.Tags,
 			Body:         in.Body,
 		})
@@ -213,22 +253,28 @@ func New(s *store.Store) *mcp.Server {
 	type updateTaskInput struct {
 		TaskID        string              `json:"task_id" jsonschema:"Task ID to update"`
 		Actor         string              `json:"actor,omitempty" jsonschema:"Your agent ID"`
+		GoalID        *string             `json:"goal_id,omitempty" jsonschema:"Optional new goal ID"`
+		ParentTask    *string             `json:"parent_task,omitempty" jsonschema:"Optional new parent task ID (empty string detaches to goal root)"`
 		Status        string              `json:"status,omitempty" jsonschema:"Optional new status: unassigned, assigned, in_progress, stalled, completed"`
 		Priority      string              `json:"priority,omitempty" jsonschema:"Optional new priority"`
 		ProgressNote  string              `json:"progress_note,omitempty" jsonschema:"Timestamped progress note appended to the task log (refreshes activity clock)"`
 		AddCodeFiles  []model.CodeFileRef `json:"add_code_files,omitempty" jsonschema:"Code files to link to this task"`
 		AddGitCommits []string            `json:"add_git_commits,omitempty" jsonschema:"Git commit hashes to link to this task"`
+		ArchNodes     *[]string           `json:"arch_nodes,omitempty" jsonschema:"Optional replacement Mermaid architecture node IDs bound to this task"`
 		Body          string              `json:"body,omitempty" jsonschema:"Optional replacement markdown body"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "update_task",
-		Description: "Update task progress, link code files and git commits, and refresh last_activity_at to prevent auto-stalling.",
+		Description: "Update task progress, hierarchy (goal_id/parent_task), arch_nodes bindings, link code files and git commits, and refresh last_activity_at to prevent auto-stalling.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in updateTaskInput) (*mcp.CallToolResult, model.Task, error) {
 		patch := store.TaskPatch{
 			Actor:         in.Actor,
+			GoalID:        in.GoalID,
+			ParentTask:    in.ParentTask,
 			ProgressNote:  in.ProgressNote,
 			AddCodeFiles:  in.AddCodeFiles,
 			AddGitCommits: in.AddGitCommits,
+			ArchNodes:     in.ArchNodes,
 		}
 		if in.Status != "" {
 			st := model.TaskStatus(in.Status)
@@ -371,6 +417,41 @@ func New(s *store.Store) *mcp.Server {
 			}
 		}
 		return nil, validateOutput{Valid: valid, Issues: snap.ValidationIssues}, nil
+	})
+
+	type architecturesOutput struct {
+		Architectures []model.ArchitectureDoc `json:"architectures"`
+	}
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "get_architectures",
+		Description: "Get all Mermaid architecture design documents (.pboard/architecture.md & architectures/*.md) with live progress status per architecture node.",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, architecturesOutput, error) {
+		archs := s.Snapshot().Architectures
+		if archs == nil {
+			archs = []model.ArchitectureDoc{}
+		}
+		return nil, architecturesOutput{Architectures: archs}, nil
+	})
+
+	type saveArchInput struct {
+		ID      string                           `json:"id,omitempty" jsonschema:"Optional diagram ID (defaults to 'architecture')"`
+		Title   string                           `json:"title" jsonschema:"Architecture diagram title"`
+		Mermaid string                           `json:"mermaid,omitempty" jsonschema:"Mermaid diagram source code"`
+		Body    string                           `json:"body,omitempty" jsonschema:"Full Markdown body containing a fenced mermaid code block"`
+		Nodes   map[string]model.ArchNodeBinding `json:"nodes,omitempty" jsonschema:"Optional node_id -> {label, goals, tasks} bindings"`
+	}
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "save_architecture",
+		Description: "Create or update a Mermaid architecture document (.pboard/architecture.md or .pboard/architectures/<id>.md) and its node-to-goal/task bindings.",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in saveArchInput) (*mcp.CallToolResult, model.ArchitectureDoc, error) {
+		doc, err := s.SaveArchitecture(store.SaveArchitectureInput{
+			ID:      in.ID,
+			Title:   in.Title,
+			Mermaid: in.Mermaid,
+			Body:    in.Body,
+			Nodes:   in.Nodes,
+		})
+		return nil, doc, err
 	})
 
 	return srv

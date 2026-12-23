@@ -248,8 +248,12 @@ func newGoalCmd() *cobra.Command {
 					if len(g.InheritsFrom) > 0 {
 						inherits = strings.Join(g.InheritsFrom, ",")
 					}
-					fmt.Printf("%-6s [%-9s] branch=%-12s inherits=%-12s %3.0f%% (%d/%d) %s\n",
-						g.ID, g.Status, g.TimelineBranch, inherits, g.Progress.Percent, g.Progress.Completed, g.Progress.Total, g.Title)
+					parent := "-"
+					if g.ParentGoal != "" {
+						parent = g.ParentGoal
+					}
+					fmt.Printf("%-6s [%-9s] parent=%-6s branch=%-12s inherits=%-12s %3.0f%% (%d/%d) %s\n",
+						g.ID, g.Status, parent, g.TimelineBranch, inherits, g.Progress.Percent, g.Progress.Completed, g.Progress.Total, g.Title)
 				}
 			})
 			return nil
@@ -257,7 +261,7 @@ func newGoalCmd() *cobra.Command {
 	})
 
 	var title, id, parent, branch, era, owner, body string
-	var inherits []string
+	var inherits, archNodes []string
 	createCmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create a new sub-goal",
@@ -274,6 +278,7 @@ func newGoalCmd() *cobra.Command {
 				TimelineBranch: branch,
 				Era:            era,
 				OwnerAgent:     owner,
+				ArchNodes:      archNodes,
 				Body:           body,
 			})
 			if err != nil {
@@ -292,10 +297,71 @@ func newGoalCmd() *cobra.Command {
 	createCmd.Flags().StringVar(&branch, "branch", "main", "Timeline branch name")
 	createCmd.Flags().StringVar(&era, "era", "", "Phase / era label")
 	createCmd.Flags().StringVar(&owner, "owner", "", "Owner agent ID")
+	createCmd.Flags().StringSliceVar(&archNodes, "arch-nodes", nil, "Comma-separated Mermaid architecture node IDs")
 	createCmd.Flags().StringVar(&body, "body", "", "Markdown description")
 	_ = createCmd.MarkFlagRequired("title")
 
-	goalCmd.AddCommand(createCmd)
+	var uTitle, uStatus, uParent, uBranch, uEra, uOwner, uBody string
+	var uInherits, uArchNodes []string
+	updateGoalCmd := &cobra.Command{
+		Use:   "update <goal-id>",
+		Short: "Update a sub-goal's hierarchy, timeline branch, or metadata",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			st, err := openStore()
+			if err != nil {
+				return err
+			}
+			patch := store.GoalPatch{}
+			if cmd.Flags().Changed("title") {
+				patch.Title = &uTitle
+			}
+			if cmd.Flags().Changed("status") {
+				sVal := model.GoalStatus(uStatus)
+				patch.Status = &sVal
+			}
+			if cmd.Flags().Changed("parent") {
+				patch.ParentGoal = &uParent
+			}
+			if cmd.Flags().Changed("inherits") {
+				patch.InheritsFrom = &uInherits
+			}
+			if cmd.Flags().Changed("branch") {
+				patch.TimelineBranch = &uBranch
+			}
+			if cmd.Flags().Changed("era") {
+				patch.Era = &uEra
+			}
+			if cmd.Flags().Changed("owner") {
+				patch.OwnerAgent = &uOwner
+			}
+			if cmd.Flags().Changed("arch-nodes") {
+				patch.ArchNodes = &uArchNodes
+			}
+			if cmd.Flags().Changed("body") {
+				patch.Body = &uBody
+			}
+			g, err := st.UpdateGoal(args[0], patch)
+			if err != nil {
+				return err
+			}
+			printOutput(g, func() {
+				fmt.Printf("Updated goal %s: %s (parent=%s, branch=%s)\n", g.ID, g.Title, g.ParentGoal, g.TimelineBranch)
+			})
+			return nil
+		},
+	}
+	updateGoalCmd.Flags().StringVar(&uTitle, "title", "", "New goal title")
+	updateGoalCmd.Flags().StringVar(&uStatus, "status", "", "New goal status (planned|active|completed|archived)")
+	updateGoalCmd.Flags().StringVar(&uParent, "parent", "", "Parent goal ID (empty string detaches to root)")
+	updateGoalCmd.Flags().StringSliceVar(&uInherits, "inherits", nil, "Replacement predecessor goal IDs")
+	updateGoalCmd.Flags().StringVar(&uBranch, "branch", "", "Timeline branch name")
+	updateGoalCmd.Flags().StringVar(&uEra, "era", "", "Phase / era label")
+	updateGoalCmd.Flags().StringVar(&uOwner, "owner", "", "Owner agent ID")
+	updateGoalCmd.Flags().StringSliceVar(&uArchNodes, "arch-nodes", nil, "Replacement Mermaid architecture node IDs")
+	updateGoalCmd.Flags().StringVar(&uBody, "body", "", "Replacement markdown body")
+
+	goalCmd.AddCommand(createCmd, updateGoalCmd)
 	return goalCmd
 }
 
@@ -330,8 +396,12 @@ func newTaskCmd() *cobra.Command {
 			}
 			printOutput(filtered, func() {
 				for _, t := range filtered {
-					fmt.Printf("%-6s [%-11s / %s] %-4s %-14s %-6s %s\n",
-						t.ID, t.EffectiveStatus, t.StatusLabelZH, t.Priority, t.Assignee, t.GoalID, t.Title)
+					parentTag := ""
+					if t.ParentTask != "" {
+						parentTag = " ↳" + t.ParentTask
+					}
+					fmt.Printf("%-6s [%-11s / %s] %-4s %-14s %-6s %s%s\n",
+						t.ID, t.EffectiveStatus, t.StatusLabelZH, t.Priority, t.Assignee, t.GoalID, t.Title, parentTag)
 				}
 			})
 			return nil
@@ -341,13 +411,13 @@ func newTaskCmd() *cobra.Command {
 	listCmd.Flags().StringVar(&listAgent, "agent", "", "Filter by assignee agent ID")
 	listCmd.Flags().StringVar(&listStatus, "status", "", "Filter by effective status")
 
-	var tID, tGoal, tTitle, tPriority, tAssignee, tCreatedBy, tBody string
+	var tID, tGoal, tParent, tTitle, tPriority, tAssignee, tCreatedBy, tBody string
 	var tAutoClaim bool
 	var tLease int
-	var tTags, tFiles []string
+	var tTags, tFiles, tArchNodes []string
 	createCmd := &cobra.Command{
 		Use:   "create",
-		Short: "Create a task (use --auto-claim to create and claim atomically)",
+		Short: "Create a task (use --parent for sub-tasks, --auto-claim to create and claim atomically)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			st, err := openStore()
 			if err != nil {
@@ -360,12 +430,14 @@ func newTaskCmd() *cobra.Command {
 			t, err := st.CreateTask(store.CreateTaskInput{
 				ID:           tID,
 				GoalID:       tGoal,
+				ParentTask:   tParent,
 				Title:        tTitle,
 				Priority:     tPriority,
 				Assignee:     tAssignee,
 				CreatedBy:    tCreatedBy,
 				AutoClaim:    tAutoClaim,
 				LeaseMinutes: tLease,
+				ArchNodes:    tArchNodes,
 				Tags:         tTags,
 				CodeFiles:    codeFiles,
 				Body:         tBody,
@@ -381,12 +453,14 @@ func newTaskCmd() *cobra.Command {
 	}
 	createCmd.Flags().StringVar(&tID, "id", "", "Optional task ID")
 	createCmd.Flags().StringVar(&tGoal, "goal", "", "Sub-goal ID")
+	createCmd.Flags().StringVar(&tParent, "parent", "", "Parent task ID for multi-level sub-tasks")
 	createCmd.Flags().StringVar(&tTitle, "title", "", "Task title (required)")
 	createCmd.Flags().StringVar(&tPriority, "priority", "P2", "Priority (P0-P3)")
 	createCmd.Flags().StringVar(&tAssignee, "agent", "", "Assignee agent ID")
 	createCmd.Flags().StringVar(&tCreatedBy, "by", "", "Creator agent ID")
 	createCmd.Flags().BoolVar(&tAutoClaim, "auto-claim", false, "Atomically create and claim into in_progress")
 	createCmd.Flags().IntVar(&tLease, "lease", 0, "Optional lease duration in minutes")
+	createCmd.Flags().StringSliceVar(&tArchNodes, "arch-nodes", nil, "Comma-separated Mermaid architecture node IDs")
 	createCmd.Flags().StringSliceVar(&tTags, "tags", nil, "Comma-separated tags")
 	createCmd.Flags().StringSliceVar(&tFiles, "files", nil, "Comma-separated code file paths")
 	createCmd.Flags().StringVar(&tBody, "body", "", "Markdown body")
@@ -440,11 +514,11 @@ func newTaskCmd() *cobra.Command {
 	claimCmd.Flags().IntVar(&claimLease, "lease", 0, "Optional lease duration in minutes")
 	_ = claimCmd.MarkFlagRequired("agent")
 
-	var updStatus, updNote, updActor string
-	var updCommits, updFiles []string
+	var updStatus, updNote, updActor, updGoal, updParent string
+	var updCommits, updFiles, updArchNodes []string
 	updateCmd := &cobra.Command{
 		Use:   "update <task-id>",
-		Short: "Update task progress, code files, or git commits",
+		Short: "Update task progress, hierarchy, code files, or git commits",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			st, err := openStore()
@@ -460,6 +534,15 @@ func newTaskCmd() *cobra.Command {
 				sVal := model.TaskStatus(updStatus)
 				patch.Status = &sVal
 			}
+			if cmd.Flags().Changed("goal") {
+				patch.GoalID = &updGoal
+			}
+			if cmd.Flags().Changed("parent") {
+				patch.ParentTask = &updParent
+			}
+			if cmd.Flags().Changed("arch-nodes") {
+				patch.ArchNodes = &updArchNodes
+			}
 			for _, f := range updFiles {
 				patch.AddCodeFiles = append(patch.AddCodeFiles, model.CodeFileRef{Path: f})
 			}
@@ -474,6 +557,9 @@ func newTaskCmd() *cobra.Command {
 		},
 	}
 	updateCmd.Flags().StringVar(&updStatus, "status", "", "New status")
+	updateCmd.Flags().StringVar(&updGoal, "goal", "", "New sub-goal ID")
+	updateCmd.Flags().StringVar(&updParent, "parent", "", "New parent task ID (empty string detaches to goal root)")
+	updateCmd.Flags().StringSliceVar(&updArchNodes, "arch-nodes", nil, "Replacement Mermaid architecture node IDs")
 	updateCmd.Flags().StringVar(&updNote, "note", "", "Progress log note")
 	updateCmd.Flags().StringVar(&updActor, "agent", "", "Actor agent ID")
 	updateCmd.Flags().StringSliceVar(&updCommits, "commits", nil, "Git commit hashes to attach")

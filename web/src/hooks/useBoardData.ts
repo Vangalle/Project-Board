@@ -35,6 +35,9 @@ const EVENT_KEYS: Record<string, I18nKey> = {
   'task.created': 'ev_task_created',
   'task.stalled': 'ev_task_stalled',
   'goal.created': 'ev_goal_created',
+  'goal.updated': 'ev_goal_updated',
+  'goal.deleted': 'ev_goal_deleted',
+  'architecture.updated': 'ev_arch_updated',
   'comm.posted': 'ev_comm_posted',
   'board.reloaded': 'ev_board_reloaded',
 };
@@ -85,6 +88,7 @@ export function useBoardData(): BoardState {
         goals: snap.goals || [],
         tasks: snap.tasks || [],
         comms: snap.comms || [],
+        architectures: snap.architectures || [],
         validation_issues: snap.validation_issues || [],
       });
       setSwimlanes({ ...swim, lanes: swim.lanes || [] });
@@ -144,6 +148,7 @@ export function useBoardData(): BoardState {
         'task.deleted',
         'task.stalled',
         'comm.posted',
+        'architecture.updated',
       ];
 
       eventNames.forEach((evName) => {

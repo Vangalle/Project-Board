@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Zap } from 'lucide-react';
+import { GitBranch, Zap } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type {
   AgentConfig,
@@ -19,6 +19,8 @@ interface Props {
   palette: G4Palette;
   onChangeGroupBy: (g: SwimlaneGroupBy) => void;
   onSelectTask: (task: Task) => void;
+  onSelectGoal?: (goalId: string) => void;
+  onBranchChildGoal?: (parentGoalId: string) => void;
   onQuickAssign: (taskId: string, agentId: string) => void;
   onDropCell: (
     taskId: string,
@@ -35,6 +37,8 @@ export const SwimlaneView: React.FC<Props> = ({
   palette,
   onChangeGroupBy,
   onSelectTask,
+  onSelectGoal,
+  onBranchChildGoal,
   onQuickAssign,
   onDropCell,
 }) => {
@@ -128,20 +132,38 @@ export const SwimlaneView: React.FC<Props> = ({
         {data.lanes.map((lane) => {
           const pct = lane.progress ? Math.round(lane.progress.percent) : 0;
           const autoClaim = Boolean(lane.meta?.auto_claim);
+          const depth = groupBy === 'goal' ? Number(lane.meta?.depth || 0) : 0;
+          const parentGoal = groupBy === 'goal' ? String(lane.meta?.parent_goal || '') : '';
+          const childGoalCount = groupBy === 'goal' ? Number(lane.meta?.child_goal_count || 0) : 0;
+          const isRealGoal = groupBy === 'goal' && lane.id !== '_orphan';
 
           return (
             <div
               key={lane.id}
               className="min-w-[1140px] border overflow-hidden"
-              style={{ backgroundColor: cfg.panelBg, borderColor: cfg.border }}
+              style={{
+                backgroundColor: cfg.panelBg,
+                borderColor: cfg.border,
+                marginLeft: Math.min(depth, 4) * 20,
+                borderLeftWidth: depth > 0 ? 3 : 1,
+                borderLeftColor: depth > 0 ? cfg.accent : cfg.border,
+              }}
             >
               <div
                 className="flex items-center justify-between gap-4 px-4 py-2.5 border-b font-mono-geek"
                 style={{ backgroundColor: cfg.panelBgAlt, borderColor: cfg.border }}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span
-                    className="text-xs font-bold px-2 py-0.5 border"
+                  {depth > 0 && (
+                    <span className="text-[11px] opacity-55 shrink-0">└─</span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={!isRealGoal || !onSelectGoal}
+                    onClick={() => isRealGoal && onSelectGoal?.(lane.id)}
+                    className={`text-xs font-bold px-2 py-0.5 border ${
+                      isRealGoal && onSelectGoal ? 'cursor-pointer hover:brightness-110' : ''
+                    }`}
                     style={{
                       borderColor: `${cfg.accent}66`,
                       color: cfg.accentText,
@@ -149,9 +171,28 @@ export const SwimlaneView: React.FC<Props> = ({
                     }}
                   >
                     {lane.id}
-                  </span>
+                  </button>
+                  {parentGoal && (
+                    <span
+                      className="text-[10px] px-1.5 py-0.2 border shrink-0"
+                      style={{ borderColor: cfg.border, color: cfg.textMuted }}
+                    >
+                      ⊂ {parentGoal}
+                    </span>
+                  )}
+                  {childGoalCount > 0 && (
+                    <span
+                      className="text-[10px] px-1.5 py-0.2 border shrink-0"
+                      style={{ borderColor: `${cfg.info}55`, color: cfg.info }}
+                    >
+                      +{childGoalCount}G
+                    </span>
+                  )}
                   <span
-                    className="text-xs font-semibold truncate font-sans-geek"
+                    onClick={() => isRealGoal && onSelectGoal?.(lane.id)}
+                    className={`text-xs font-semibold truncate font-sans-geek ${
+                      isRealGoal && onSelectGoal ? 'cursor-pointer hover:underline' : ''
+                    }`}
                     style={{ color: cfg.textPrimary }}
                   >
                     {lane.title}
@@ -160,6 +201,17 @@ export const SwimlaneView: React.FC<Props> = ({
                     <span className="text-[11px] truncate" style={{ color: cfg.textMuted }}>
                       // {lane.subtitle}
                     </span>
+                  )}
+                  {isRealGoal && onBranchChildGoal && (
+                    <button
+                      type="button"
+                      onClick={() => onBranchChildGoal(lane.id)}
+                      title={t('branchGoalTip')}
+                      className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 border cursor-pointer hover:bg-white/10 shrink-0"
+                      style={{ borderColor: `${cfg.accent}55`, color: cfg.accentText }}
+                    >
+                      <GitBranch className="w-2.5 h-2.5" /> +G
+                    </button>
                   )}
                   {autoClaim && (
                     <span

@@ -320,3 +320,205 @@ func TestFSNotifyExternalFileWriteReload(t *testing.T) {
 		t.Fatalf("expected T-099 to be present in reloaded snapshot")
 	}
 }
+
+func TestMultiLevelGoalAndTaskBranchingStore(t *testing.T) {
+	dir := t.TempDir()
+	_, err := store.InitProject(store.InitOptions{Dir: dir, Title: "Hierarchy Store Test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Create 3-level goal hierarchy: G-001 -> G-002 -> G-003
+	g1, err := st.CreateGoal(store.CreateGoalInput{ID: "G-001", Title: "Root Goal"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g2, err := st.CreateGoal(store.CreateGoalInput{ID: "G-002", Title: "Child Goal", ParentGoal: g1.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g3, err := st.CreateGoal(store.CreateGoalInput{ID: "G-003", Title: "Grandchild Goal", ParentGoal: g2.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Cycle prevention on UpdateGoal: G-001 cannot have ParentGoal=G-003
+	badParent := g3.ID
+	if _, err := st.UpdateGoal(g1.ID, store.GoalPatch{ParentGoal: &badParent}); !errors.Is(err, store.ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for parent_goal cycle, got %v", err)
+	}
+
+	// Create 3-level task hierarchy: T-001 -> T-002 -> T-003 (auto-inheriting goal_id from parent_task)
+	t1, err := st.CreateTask(store.CreateTaskInput{ID: "T-001", GoalID: g3.ID, Title: "Parent Task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t2, err := st.CreateTask(store.CreateTaskInput{ID: "T-002", ParentTask: t1.ID, Title: "Sub Task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if t2.GoalID != g3.ID || t2.ParentTask != t1.ID || t2.Depth != 1 {
+		t.Fatalf("expected T-002 to inherit goal %s and depth 1, got %+v", g3.ID, t2)
+	}
+	t3, err := st.CreateTask(store.CreateTaskInput{ID: "T-003", ParentTask: t2.ID, Title: "Sub-Sub Task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if t3.GoalID != g3.ID || t3.Depth != 2 {
+		t.Fatalf("expected T-003 depth 2 under %s, got %+v", g3.ID, t3)
+	}
+
+	// Cycle prevention on UpdateTask: T-001 cannot have ParentTask=T-003
+	badTaskParent := t3.ID
+	if _, err := st.UpdateTask(t1.ID, store.TaskPatch{ParentTask: &badTaskParent}); !errors.Is(err, store.ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for parent_task cycle, got %v", err)
+	}
+
+	// Complete T-003 and verify roll-up across both Task (T-001) and ancestor Goal (G-001)
+	if _, err := st.CompleteTask(t3.ID, "agent-a", "done", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	snap := st.Snapshot()
+	var gotG1 model.Goal
+	var gotT1 model.Task
+	for _, g := range snap.Goals {
+		if g.ID == g1.ID {
+			gotG1 = g
+		}
+	}
+	for _, tk := range snap.Tasks {
+		if tk.ID == t1.ID {
+			gotT1 = tk
+		}
+	}
+	if gotG1.Progress.Total != 3 || gotG1.Progress.Completed != 1 || gotG1.ChildGoalCount != 1 {
+		t.Fatalf("expected G-001 rolled-up progress 1/3 and child_goal_count=1, got %+v", gotG1)
+	}
+	if gotT1.SubtaskProgress == nil || gotT1.SubtaskProgress.Total != 2 || gotT1.SubtaskProgress.Completed != 1 {
+		t.Fatalf("expected T-001 subtask progress 1/2, got %+v", gotT1.SubtaskProgress)
+	}
+
+	// KanbanView filtered by parent goal G-001 should include descendant G-003 tasks!
+	kv := st.KanbanView(g1.ID, "", "")
+	totalInKanban := 0
+	for _, col := range kv.Columns {
+		totalInKanban += col.Count
+	}
+	if totalInKanban != 3 {
+		t.Fatalf("expected KanbanView(G-001) to include 3 descendant tasks, got %d", totalInKanban)
+	}
+
+	// Delete middle goal G-002 -> G-003 should automatically re-parent to G-001
+	if err := st.DeleteGoal(g2.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Delete middle task T-002 -> T-003 should automatically re-parent to T-001
+	if err := st.DeleteTask(t2.ID); err != nil {
+		t.Fatal(err)
+	}
+	snap = st.Snapshot()
+	for _, g := range snap.Goals {
+		if g.ID == g3.ID && g.ParentGoal != g1.ID {
+			t.Fatalf("expected G-003 re-parented to G-001 after deleting G-002, got %q", g.ParentGoal)
+		}
+	}
+	for _, tk := range snap.Tasks {
+		if tk.ID == t3.ID && tk.ParentTask != t1.ID {
+			t.Fatalf("expected T-003 re-parented to T-001 after deleting T-002, got %q", tk.ParentTask)
+		}
+	}
+	if len(snap.ValidationIssues) != 0 {
+		t.Fatalf("expected 0 validation issues after re-parenting deletes, got %+v", snap.ValidationIssues)
+	}
+}
+
+func TestArchitectureMermaidTwoWayProgressBinding(t *testing.T) {
+	dir := t.TempDir()
+	_, err := store.InitProject(store.InitOptions{Dir: dir, Title: "Arch Sync Test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	gCore, err := st.CreateGoal(store.CreateGoalInput{ID: "G-001", Title: "Core", ArchNodes: []string{"core_node"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gSub, err := st.CreateGoal(store.CreateGoalInput{ID: "G-002", Title: "Sub Core", ParentGoal: gCore.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tDone, err := st.CreateTask(store.CreateTaskInput{
+		ID:        "T-001",
+		GoalID:    gCore.ID,
+		Title:     "Build parser",
+		ArchNodes: []string{"parser_node"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CompleteTask(tDone.ID, "codex", "done", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Sub-goal task should roll up into core_node (bound to G-001)
+	_, err = st.CreateTask(store.CreateTaskInput{
+		ID:        "T-002",
+		GoalID:    gSub.ID,
+		Title:     "Build watcher",
+		Assignee:  "codex",
+		AutoClaim: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Save architecture.md binding api_node in frontmatter; parser_node & core_node are bound from Task/Goal arch_nodes!
+	doc, err := st.SaveArchitecture(store.SaveArchitectureInput{
+		ID:    "architecture",
+		Title: "System Architecture",
+		Nodes: map[string]model.ArchNodeBinding{
+			"api_node": {Label: "API Gateway", Tasks: []string{"T-002"}},
+		},
+		Mermaid: "flowchart LR\n  api_node[\"API Gateway\"] --> core_node[\"Core Engine\"]\n  core_node --> parser_node[\"YAML Parser\"]",
+	})
+	if err != nil {
+		t.Fatalf("SaveArchitecture failed: %v", err)
+	}
+
+	// Verify parser_node (entity-side task binding) => completed
+	pState, ok := doc.NodeStates["parser_node"]
+	if !ok || pState.Status != model.StatusCompleted || pState.Progress.Completed != 1 || pState.Progress.Total != 1 {
+		t.Fatalf("expected parser_node completed (1/1), got %+v (ok=%v)", pState, ok)
+	}
+	// Verify core_node (entity-side goal binding rolling up G-001 + child G-002: T-001 done, T-002 in_progress) => in_progress (1/2)
+	cState, ok := doc.NodeStates["core_node"]
+	if !ok || cState.Status != model.StatusInProgress || cState.Progress.Completed != 1 || cState.Progress.Total != 2 {
+		t.Fatalf("expected core_node in_progress (1/2), got %+v (ok=%v)", cState, ok)
+	}
+	// Verify api_node (architecture.md frontmatter binding to T-002) => in_progress
+	aState, ok := doc.NodeStates["api_node"]
+	if !ok || aState.Status != model.StatusInProgress || aState.Label != "API Gateway" {
+		t.Fatalf("expected api_node in_progress, got %+v (ok=%v)", aState, ok)
+	}
+	if doc.Summary.TotalNodes != 3 || doc.Summary.CompletedNodes != 1 || doc.Summary.InProgressNodes != 2 {
+		t.Fatalf("unexpected arch summary: %+v", doc.Summary)
+	}
+
+	// Complete T-002 -> all 3 architecture nodes should automatically turn completed!
+	if _, err := st.CompleteTask("T-002", "codex", "watcher done", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	snap := st.Snapshot()
+	if len(snap.Architectures) != 1 || snap.Architectures[0].Summary.CompletedNodes != 3 || snap.Architectures[0].Summary.Percent != 100 {
+		t.Fatalf("expected 3/3 (100%%) completed arch nodes after T-002 completion, got %+v", snap.Architectures)
+	}
+}

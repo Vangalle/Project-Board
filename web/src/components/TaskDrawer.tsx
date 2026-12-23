@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronRight,
   FileCode2,
+  GitBranch,
   GitCommitHorizontal,
   Plus,
   RotateCcw,
@@ -11,7 +13,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
-import type { AgentConfig, CommMessage, G4Palette, Task, TaskStatus } from '../types';
+import type { AgentConfig, ArchitectureDoc, CommMessage, G4Palette, Goal, Task, TaskStatus } from '../types';
 import {
   formatDateTime,
   G4_PALETTES,
@@ -21,13 +23,27 @@ import {
   STATUS_LABELS,
   STATUS_ORDER,
 } from '../utils/format';
+import { ArchNodePicker } from './ArchNodePicker';
+import {
+  formatGoalOptionLabel,
+  formatTaskOptionLabel,
+  getTaskSubtreeIds,
+  orderGoalsTree,
+  orderTasksTree,
+} from '../utils/hierarchy';
 
 interface Props {
   task: Task;
+  goals: Goal[];
+  tasks: Task[];
+  architectures: ArchitectureDoc[];
   agents: AgentConfig[];
   comms: CommMessage[];
   palette: G4Palette;
   onClose: () => void;
+  onSelectTask: (taskId: string) => void;
+  onSelectGoal: (goalId: string) => void;
+  onBranchSubtask: (task: Task) => void;
   onAssign: (taskId: string, agentId: string) => Promise<void>;
   onClaim: (taskId: string, agentId: string) => Promise<void>;
   onRelease: (taskId: string) => Promise<void>;
@@ -35,10 +51,13 @@ interface Props {
   onUpdate: (
     taskId: string,
     patch: {
+      goal_id?: string;
+      parent_task?: string;
       status?: TaskStatus;
       progress_note?: string;
       add_code_files?: { path: string; lines?: string }[];
       add_git_commits?: string[];
+      arch_nodes?: string[];
     }
   ) => Promise<void>;
   onDelete: (taskId: string) => Promise<void>;
@@ -46,10 +65,16 @@ interface Props {
 
 export const TaskDrawer: React.FC<Props> = ({
   task,
+  goals,
+  tasks,
+  architectures,
   agents,
   comms,
   palette,
   onClose,
+  onSelectTask,
+  onSelectGoal,
+  onBranchSubtask,
   onAssign,
   onClaim,
   onRelease,
@@ -67,6 +92,17 @@ export const TaskDrawer: React.FC<Props> = ({
   const cfg = G4_PALETTES[palette];
   const vis = getStatusVisual(task.effective_status, palette);
   const taskComms = comms.filter((c) => c.task_id === task.id);
+
+  const orderedGoals = useMemo(() => orderGoalsTree(goals), [goals]);
+  const blockedParentTaskIds = useMemo(() => getTaskSubtreeIds(tasks, task.id), [tasks, task.id]);
+  const parentTaskCandidates = useMemo(
+    () => orderTasksTree(tasks).filter((tk) => !blockedParentTaskIds.has(tk.id)),
+    [tasks, blockedParentTaskIds]
+  );
+  const directSubtasks = useMemo(
+    () => tasks.filter((tk) => tk.parent_task === task.id),
+    [tasks, task.id]
+  );
 
   const runAction = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -93,11 +129,38 @@ export const TaskDrawer: React.FC<Props> = ({
           style={{ backgroundColor: cfg.panelBgAlt, borderColor: cfg.border }}
         >
           <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs mb-1">
+            <div className="flex items-center flex-wrap gap-1.5 text-xs mb-1">
+              {task.goal_id && (
+                <button
+                  type="button"
+                  onClick={() => onSelectGoal(task.goal_id)}
+                  className="hover:underline cursor-pointer"
+                  style={{ color: cfg.textMuted }}
+                  title={task.goal_title || task.goal_id}
+                >
+                  {task.goal_id}
+                </button>
+              )}
+              {task.parent_task && (
+                <>
+                  <ChevronRight className="w-3 h-3 opacity-45" />
+                  <button
+                    type="button"
+                    onClick={() => onSelectTask(task.parent_task!)}
+                    className="hover:underline cursor-pointer"
+                    style={{ color: cfg.textSecondary }}
+                    title={task.parent_task_title || task.parent_task}
+                  >
+                    {task.parent_task}
+                  </button>
+                </>
+              )}
+              {(task.goal_id || task.parent_task) && (
+                <ChevronRight className="w-3 h-3 opacity-45" />
+              )}
               <span className="font-bold" style={{ color: cfg.accentText }}>
                 {task.id}
               </span>
-              <span style={{ color: cfg.textMuted }}>{task.goal_id || 'NO_GOAL'}</span>
               <span
                 className="text-[10.5px] px-1.5 py-0.2 border font-semibold"
                 style={{
@@ -176,6 +239,46 @@ export const TaskDrawer: React.FC<Props> = ({
                   {STATUS_ORDER.map((st) => (
                     <option key={st} value={st} className={optionClass(palette)}>
                       {STATUS_LABELS[st].code} · {statusLabel(st)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <label className="space-y-1">
+                <span style={{ color: cfg.textMuted }}>{t('goalRefLabel')}</span>
+                <select
+                  disabled={busy}
+                  value={task.goal_id || ''}
+                  onChange={(e) => runAction(() => onUpdate(task.id, { goal_id: e.target.value }))}
+                  className="w-full px-2.5 py-1.5 border outline-none cursor-pointer"
+                  style={{ backgroundColor: cfg.panelBg, borderColor: cfg.border, color: cfg.textPrimary }}
+                >
+                  <option value="" className={optionClass(palette)}>NO_GOAL</option>
+                  {orderedGoals.map((g) => (
+                    <option key={g.id} value={g.id} className={optionClass(palette)}>
+                      {formatGoalOptionLabel(g)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="space-y-1">
+                <span style={{ color: cfg.textMuted }}>{t('parentTaskLabel')}</span>
+                <select
+                  disabled={busy}
+                  value={task.parent_task || ''}
+                  onChange={(e) => runAction(() => onUpdate(task.id, { parent_task: e.target.value }))}
+                  className="w-full px-2.5 py-1.5 border outline-none cursor-pointer"
+                  style={{ backgroundColor: cfg.panelBg, borderColor: cfg.border, color: cfg.textPrimary }}
+                >
+                  <option value="" className={optionClass(palette)}>
+                    {t('topLevelTaskOption')}
+                  </option>
+                  {parentTaskCandidates.map((pt) => (
+                    <option key={pt.id} value={pt.id} className={optionClass(palette)}>
+                      {formatTaskOptionLabel(pt)}
                     </option>
                   ))}
                 </select>
@@ -275,6 +378,116 @@ export const TaskDrawer: React.FC<Props> = ({
                 <div className="font-semibold mt-0.5">{it.v}</div>
               </div>
             ))}
+          </div>
+
+          {/* Sub-tasks Multi-Level Branch Section */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <div className="font-semibold flex items-center gap-1.5" style={{ color: cfg.textSecondary }}>
+                <GitBranch className="w-3.5 h-3.5" style={{ color: cfg.accentText }} />
+                {t('subtasksSection')} ({directSubtasks.length}
+                {task.subtask_progress && task.subtask_progress.total > directSubtasks.length
+                  ? ` / ${task.subtask_progress.total}`
+                  : ''}
+                )
+              </div>
+              <button
+                type="button"
+                onClick={() => onBranchSubtask(task)}
+                className="inline-flex items-center gap-1 px-2 py-0.5 border font-semibold cursor-pointer"
+                style={{
+                  borderColor: cfg.accent,
+                  backgroundColor: cfg.accentSoft,
+                  color: cfg.accentText,
+                }}
+              >
+                {t('addSubtaskBtn')}
+              </button>
+            </div>
+
+            {task.subtask_progress && (
+              <div className="flex items-center gap-2 text-[10.5px]">
+                <div
+                  className="flex-1 h-1.5 border overflow-hidden"
+                  style={{ borderColor: cfg.border, backgroundColor: cfg.rootBg }}
+                >
+                  <div
+                    className="h-full"
+                    style={{
+                      width: `${Math.min(100, task.subtask_progress.percent)}%`,
+                      backgroundColor:
+                        task.subtask_progress.percent >= 100 ? cfg.success : cfg.accent,
+                    }}
+                  />
+                </div>
+                <span style={{ color: cfg.textMuted }}>
+                  {task.subtask_progress.completed}/{task.subtask_progress.total} (
+                  {Math.round(task.subtask_progress.percent)}%)
+                </span>
+              </div>
+            )}
+
+            {directSubtasks.length === 0 ? (
+              <div
+                className="p-2.5 border border-dashed text-[11px]"
+                style={{ borderColor: cfg.border, color: cfg.textMuted }}
+              >
+                {t('noSubtasks')}
+              </div>
+            ) : (
+              <div className="space-y-1">
+                {directSubtasks.map((st) => {
+                  const svis = getStatusVisual(st.effective_status, palette);
+                  return (
+                    <button
+                      type="button"
+                      key={st.id}
+                      onClick={() => onSelectTask(st.id)}
+                      className="w-full text-left px-2.5 py-1.5 border flex items-center justify-between gap-2 hover:bg-white/5 cursor-pointer"
+                      style={{ borderColor: cfg.border, backgroundColor: cfg.rootBg }}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: svis.dot }}
+                        />
+                        <span className="font-semibold shrink-0">{st.id}</span>
+                        <span className="font-sans-geek truncate">{st.title}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0 text-[10px]">
+                        {st.subtask_progress && (
+                          <span style={{ color: cfg.textMuted }}>
+                            [{st.subtask_progress.completed}/{st.subtask_progress.total}]
+                          </span>
+                        )}
+                        <span
+                          className="px-1.5 border"
+                          style={{
+                            backgroundColor: svis.badgeBg,
+                            color: svis.badgeText,
+                            borderColor: svis.badgeBorder,
+                          }}
+                        >
+                          {statusLabel(st.effective_status)}
+                        </span>
+                        <ChevronRight className="w-3 h-3 opacity-50" />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Linked Architecture Nodes (arch_nodes) */}
+          <div className="p-3 border" style={{ borderColor: cfg.border, backgroundColor: cfg.rootBg }}>
+            <ArchNodePicker
+              value={task.arch_nodes || []}
+              architectures={architectures}
+              palette={palette}
+              disabled={busy}
+              onChange={(next) => void runAction(() => onUpdate(task.id, { arch_nodes: next }))}
+            />
           </div>
 
           {/* Code Files */}

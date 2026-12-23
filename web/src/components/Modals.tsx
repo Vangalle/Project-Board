@@ -1,14 +1,22 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, X, Zap } from 'lucide-react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
-import type { AgentConfig, DispatchRecord, G4Palette, Goal, ValidationIssue } from '../types';
+import type { AgentConfig, DispatchRecord, G4Palette, Goal, Task, ValidationIssue } from '../types';
 import { G4_PALETTES, optionClass } from '../utils/format';
+import {
+  formatGoalOptionLabel,
+  formatTaskOptionLabel,
+  orderGoalsTree,
+  orderTasksTree,
+} from '../utils/hierarchy';
 
 interface CreateTaskModalProps {
   goals: Goal[];
+  tasks: Task[];
   agents: AgentConfig[];
   presetGoalId?: string;
+  presetParentTaskId?: string;
   palette: G4Palette;
   onClose: () => void;
   onCreated: () => Promise<void>;
@@ -16,15 +24,24 @@ interface CreateTaskModalProps {
 
 export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
   goals,
+  tasks,
   agents,
   presetGoalId,
+  presetParentTaskId,
   palette,
   onClose,
   onCreated,
 }) => {
   const { t } = useI18n();
+  const orderedGoals = useMemo(() => orderGoalsTree(goals), [goals]);
+  const orderedTasks = useMemo(() => orderTasksTree(tasks), [tasks]);
+  const presetParentTask = tasks.find((tk) => tk.id === presetParentTaskId);
+
   const [title, setTitle] = useState('');
-  const [goalId, setGoalId] = useState(presetGoalId || goals[0]?.id || '');
+  const [goalId, setGoalId] = useState(
+    presetGoalId || presetParentTask?.goal_id || orderedGoals[0]?.id || ''
+  );
+  const [parentTaskId, setParentTaskId] = useState(presetParentTaskId || '');
   const [priority, setPriority] = useState('P1');
   const [assignee, setAssignee] = useState('');
   const [autoClaim, setAutoClaim] = useState(false);
@@ -41,6 +58,14 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
     color: cfg.textPrimary,
   };
 
+  const handleParentTaskChange = (nextParentId: string) => {
+    setParentTaskId(nextParentId);
+    if (nextParentId) {
+      const pt = tasks.find((tk) => tk.id === nextParentId);
+      if (pt?.goal_id) setGoalId(pt.goal_id);
+    }
+  };
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
@@ -49,6 +74,7 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
     try {
       await api.createTask({
         goal_id: goalId,
+        parent_task: parentTaskId || undefined,
         title: title.trim(),
         priority,
         assignee: assignee || undefined,
@@ -92,9 +118,9 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
           <label className="block space-y-1">
             <span style={{ color: cfg.textMuted }}>GOAL_ID</span>
             <select value={goalId} onChange={(e) => setGoalId(e.target.value)} className="w-full px-2.5 py-2 border outline-none" style={inputStyle}>
-              {goals.map((g) => (
+              {orderedGoals.map((g) => (
                 <option key={g.id} value={g.id} className={optCls}>
-                  {g.id} // {g.title}
+                  {formatGoalOptionLabel(g)}
                 </option>
               ))}
             </select>
@@ -109,6 +135,23 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
             </select>
           </label>
         </div>
+
+        <label className="block space-y-1">
+          <span style={{ color: cfg.textMuted }}>{t('parentTaskLabel')}</span>
+          <select
+            value={parentTaskId}
+            onChange={(e) => handleParentTaskChange(e.target.value)}
+            className="w-full px-2.5 py-2 border outline-none"
+            style={inputStyle}
+          >
+            <option value="" className={optCls}>{t('topLevelTaskOption')}</option>
+            {orderedTasks.map((tk) => (
+              <option key={tk.id} value={tk.id} className={optCls}>
+                {formatTaskOptionLabel(tk)}
+              </option>
+            ))}
+          </select>
+        </label>
 
         <div className="grid grid-cols-2 gap-2.5">
           <label className="block space-y-1">
@@ -162,6 +205,9 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
 interface CreateGoalModalProps {
   goals: Goal[];
   agents: AgentConfig[];
+  presetParentGoalId?: string;
+  presetInheritsFrom?: string[];
+  presetBranch?: string;
   palette: G4Palette;
   onClose: () => void;
   onCreated: () => Promise<void>;
@@ -170,19 +216,28 @@ interface CreateGoalModalProps {
 export const CreateGoalModal: React.FC<CreateGoalModalProps> = ({
   goals,
   agents,
+  presetParentGoalId,
+  presetInheritsFrom,
+  presetBranch,
   palette,
   onClose,
   onCreated,
 }) => {
   const { t } = useI18n();
+  const orderedGoals = useMemo(() => orderGoalsTree(goals), [goals]);
+  const presetParent = goals.find((g) => g.id === presetParentGoalId);
+
   const [title, setTitle] = useState('');
-  const [branch, setBranch] = useState('main');
-  const [era, setEra] = useState('Phase 3');
-  const [owner, setOwner] = useState(agents[0]?.id || '');
-  const [inheritsFrom, setInheritsFrom] = useState<string[]>([]);
-  const [parentGoal, setParentGoal] = useState('');
+  const [branch, setBranch] = useState(presetBranch || presetParent?.timeline_branch || 'main');
+  const [era, setEra] = useState(presetParent?.era || 'Phase 3');
+  const [owner, setOwner] = useState(presetParent?.owner_agent || agents[0]?.id || '');
+  const [inheritsFrom, setInheritsFrom] = useState<string[]>(
+    presetInheritsFrom || (presetParentGoalId ? [presetParentGoalId] : [])
+  );
+  const [parentGoal, setParentGoal] = useState(presetParentGoalId || '');
   const [body, setBody] = useState('');
   const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
 
   const cfg = G4_PALETTES[palette];
   const optCls = optionClass(palette);
@@ -201,6 +256,7 @@ export const CreateGoalModal: React.FC<CreateGoalModalProps> = ({
     e.preventDefault();
     if (!title.trim()) return;
     setSaving(true);
+    setErr('');
     try {
       await api.createGoal({
         title: title.trim(),
@@ -213,6 +269,8 @@ export const CreateGoalModal: React.FC<CreateGoalModalProps> = ({
       });
       await onCreated();
       onClose();
+    } catch (e2) {
+      setErr(e2 instanceof Error ? e2.message : 'CREATE_FAILED');
     } finally {
       setSaving(false);
     }
@@ -221,6 +279,11 @@ export const CreateGoalModal: React.FC<CreateGoalModalProps> = ({
   return (
     <ModalFrame title={t('createGoalTitle')} palette={palette} onClose={onClose}>
       <form onSubmit={submit} className="space-y-3 text-xs font-mono-geek">
+        {err && (
+          <div className="p-2 border" style={{ borderColor: cfg.danger, color: '#fb7185' }}>
+            ERR: {err}
+          </div>
+        )}
         <label className="block space-y-1">
           <span style={{ color: cfg.textMuted }}>{t('goalTitleLabel')}</span>
           <input required autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t('goalTitlePlaceholder')} className="w-full px-2.5 py-2 border outline-none font-sans-geek" style={inputStyle} />
@@ -249,18 +312,18 @@ export const CreateGoalModal: React.FC<CreateGoalModalProps> = ({
         <label className="block space-y-1">
           <span style={{ color: cfg.textMuted }}>PARENT_GOAL (TREE)</span>
           <select value={parentGoal} onChange={(e) => setParentGoal(e.target.value)} className="w-full px-2 py-1.5 border outline-none" style={inputStyle}>
-            <option value="" className={optCls}>ROOT (PROJECT)</option>
-            {goals.map((g) => (
-              <option key={g.id} value={g.id} className={optCls}>{g.id} // {g.title}</option>
+            <option value="" className={optCls}>{t('rootProjectOption')}</option>
+            {orderedGoals.map((g) => (
+              <option key={g.id} value={g.id} className={optCls}>{formatGoalOptionLabel(g)}</option>
             ))}
           </select>
         </label>
 
-        {goals.length > 0 && (
+        {orderedGoals.length > 0 && (
           <div className="space-y-1">
             <span style={{ color: cfg.textMuted }}>{t('inheritsFromHint')}</span>
             <div className="flex flex-wrap gap-1.5">
-              {goals.map((g) => {
+              {orderedGoals.map((g) => {
                 const sel = inheritsFrom.includes(g.id);
                 return (
                   <button

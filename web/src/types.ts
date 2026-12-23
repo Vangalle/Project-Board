@@ -194,6 +194,7 @@ export interface Goal {
   timeline_branch?: string;
   era?: string;
   owner_agent?: string;
+  arch_nodes?: string[];
   tags?: string[];
   created_by?: string;
   created_at: string;
@@ -202,6 +203,9 @@ export interface Goal {
   body: string;
   file_path: string;
   progress: GoalProgress;
+  depth?: number;
+  child_goal_count?: number;
+  ancestor_ids?: string[];
 }
 
 export interface CodeFileRef {
@@ -224,6 +228,7 @@ export interface GitCommitInfo {
 export interface Task {
   id: string;
   goal_id: string;
+  parent_task?: string;
   title: string;
   status: TaskStatus;
   priority: string;
@@ -235,6 +240,7 @@ export interface Task {
   depends_on?: string[];
   code_files?: CodeFileRef[];
   git_commits?: string[];
+  arch_nodes?: string[];
   tags?: string[];
   created_by?: string;
   created_at: string;
@@ -252,6 +258,10 @@ export interface Task {
   stalled_hours?: number;
   enriched_commits?: GitCommitInfo[];
   goal_title?: string;
+  parent_task_title?: string;
+  depth?: number;
+  subtask_count?: number;
+  subtask_progress?: GoalProgress;
   claim_source?: 'self' | 'assigned' | '';
 }
 
@@ -308,6 +318,44 @@ export interface BoardSummary {
   by_agent: Record<string, number>;
 }
 
+export interface ArchNodeBinding {
+  label?: string;
+  goals?: string[];
+  tasks?: string[];
+}
+
+export interface ArchNodeState {
+  node_id: string;
+  label?: string;
+  status: TaskStatus;
+  progress: GoalProgress;
+  goal_ids?: string[];
+  task_ids?: string[];
+}
+
+export interface ArchSummary {
+  total_nodes: number;
+  completed_nodes: number;
+  in_progress_nodes: number;
+  assigned_nodes: number;
+  stalled_nodes: number;
+  unassigned_nodes: number;
+  percent: number;
+}
+
+export interface ArchitectureDoc {
+  id: string;
+  title: string;
+  order?: number;
+  nodes?: Record<string, ArchNodeBinding>;
+  updated_at?: string;
+  body: string;
+  mermaid: string;
+  file_path: string;
+  node_states: Record<string, ArchNodeState>;
+  summary: ArchSummary;
+}
+
 export interface BoardSnapshot {
   version: number;
   loaded_at: string;
@@ -315,6 +363,7 @@ export interface BoardSnapshot {
   goals: Goal[];
   tasks: Task[];
   comms: CommMessage[];
+  architectures: ArchitectureDoc[];
   summary: BoardSummary;
   status_catalog: StatusMeta[];
   validation_issues?: ValidationIssue[];
@@ -343,6 +392,9 @@ export interface TreeNode {
   title: string;
   status: string;
   status_label_zh?: string;
+  goal_id?: string;
+  parent_id?: string;
+  depth?: number;
   assignee?: string;
   priority?: string;
   timeline_branch?: string;
@@ -352,6 +404,7 @@ export interface TreeNode {
   code_files_count?: number;
   git_commits_count?: number;
   progress?: GoalProgress;
+  subtask_progress?: GoalProgress;
   children?: TreeNode[];
 }
 
@@ -371,6 +424,9 @@ export interface TimelineBranch {
 export interface TimelineTaskSummary {
   id: string;
   title: string;
+  parent_task?: string;
+  depth?: number;
+  subtask_count?: number;
   effective_status: TaskStatus;
   status_label_zh: string;
   assignee?: string;
@@ -385,6 +441,9 @@ export interface TimelineNode {
   status: GoalStatus;
   era?: string;
   branch: string;
+  parent_goal?: string;
+  child_goal_ids?: string[];
+  depth?: number;
   lane_index: number;
   step: number;
   topology_role: 'origin' | 'continuation' | 'fork' | 'merge';

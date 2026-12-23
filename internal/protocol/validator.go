@@ -9,7 +9,7 @@ import (
 )
 
 // ValidateSnapshot checks schema conformance, referential integrity, DAG acyclicity, and file paths.
-func ValidateSnapshot(project model.ProjectIndex, goals []model.Goal, tasks []model.Task, comms []model.CommMessage) []model.ValidationIssue {
+func ValidateSnapshot(project model.ProjectIndex, goals []model.Goal, tasks []model.Task, comms []model.CommMessage, architectures ...model.ArchitectureDoc) []model.ValidationIssue {
 	var issues []model.ValidationIssue
 
 	// 1. Validate project index
@@ -131,6 +131,15 @@ func ValidateSnapshot(project model.ProjectIndex, goals []model.Goal, tasks []mo
 			Hint:     "Remove a circular inherits_from reference so the Marvel timeline remains a valid DAG.",
 		})
 	}
+	if cycle := detectParentGoalCycle(goalMap); len(cycle) > 0 {
+		issues = append(issues, model.ValidationIssue{
+			Severity: "error",
+			File:     project.IndexFilePath,
+			Field:    "parent_goal",
+			Message:  fmt.Sprintf("cycle detected in goal hierarchy (parent_goal): %v", cycle),
+			Hint:     "Remove a circular parent_goal reference so the Goal Tree remains a valid tree.",
+		})
+	}
 
 	// 3. Validate tasks
 	taskMap := make(map[string]model.Task, len(tasks))
@@ -215,6 +224,31 @@ func ValidateSnapshot(project model.ProjectIndex, goals []model.Goal, tasks []mo
 	}
 
 	for _, t := range tasks {
+		if t.ParentTask != "" {
+			if t.ParentTask == t.ID {
+				issues = append(issues, model.ValidationIssue{
+					Severity: "error",
+					File:     t.FilePath,
+					Field:    "parent_task",
+					Message:  fmt.Sprintf("task %s cannot be its own parent_task", t.ID),
+				})
+			} else if parent, ok := taskMap[t.ParentTask]; !ok {
+				issues = append(issues, model.ValidationIssue{
+					Severity: "error",
+					File:     t.FilePath,
+					Field:    "parent_task",
+					Message:  fmt.Sprintf("task %s references unknown parent_task %q", t.ID, t.ParentTask),
+				})
+			} else if t.GoalID != "" && parent.GoalID != "" && t.GoalID != parent.GoalID {
+				issues = append(issues, model.ValidationIssue{
+					Severity: "warning",
+					File:     t.FilePath,
+					Field:    "goal_id",
+					Message:  fmt.Sprintf("subtask %s has goal_id %q which differs from parent_task %s goal_id %q", t.ID, t.GoalID, parent.ID, parent.GoalID),
+					Hint:     "Align subtask goal_id with its parent_task for consistent Kanban and Swimlane grouping.",
+				})
+			}
+		}
 		for _, dep := range t.DependsOn {
 			if _, ok := taskMap[dep]; !ok {
 				issues = append(issues, model.ValidationIssue{
@@ -225,6 +259,15 @@ func ValidateSnapshot(project model.ProjectIndex, goals []model.Goal, tasks []mo
 				})
 			}
 		}
+	}
+	if cycle := detectParentTaskCycle(taskMap); len(cycle) > 0 {
+		issues = append(issues, model.ValidationIssue{
+			Severity: "error",
+			File:     project.IndexFilePath,
+			Field:    "parent_task",
+			Message:  fmt.Sprintf("cycle detected in task hierarchy (parent_task): %v", cycle),
+			Hint:     "Remove a circular parent_task reference so tasks form a valid tree.",
+		})
 	}
 
 	// 4. Validate comms
@@ -244,6 +287,48 @@ func ValidateSnapshot(project model.ProjectIndex, goals []model.Goal, tasks []mo
 				Field:    "from_agent/to_agent",
 				Message:  fmt.Sprintf("comm %s must specify both from_agent and to_agent", c.ID),
 			})
+		}
+	}
+
+	// 5. Validate architecture documents & node bindings
+	for _, arch := range architectures {
+		if arch.Title == "" {
+			issues = append(issues, model.ValidationIssue{
+				Severity: "warning",
+				File:     arch.FilePath,
+				Field:    "title",
+				Message:  fmt.Sprintf("architecture doc %s is missing 'title'", arch.ID),
+			})
+		}
+		if arch.Mermaid == "" {
+			issues = append(issues, model.ValidationIssue{
+				Severity: "warning",
+				File:     arch.FilePath,
+				Field:    "body",
+				Message:  fmt.Sprintf("architecture doc %s does not contain a ```mermaid``` code block", arch.ID),
+			})
+		}
+		for nodeID, binding := range arch.Nodes {
+			for _, gid := range binding.Goals {
+				if _, ok := goalMap[gid]; !ok {
+					issues = append(issues, model.ValidationIssue{
+						Severity: "warning",
+						File:     arch.FilePath,
+						Field:    "nodes." + nodeID + ".goals",
+						Message:  fmt.Sprintf("architecture node %q references unknown goal %q", nodeID, gid),
+					})
+				}
+			}
+			for _, tid := range binding.Tasks {
+				if _, ok := taskMap[tid]; !ok {
+					issues = append(issues, model.ValidationIssue{
+						Severity: "warning",
+						File:     arch.FilePath,
+						Field:    "nodes." + nodeID + ".tasks",
+						Message:  fmt.Sprintf("architecture node %q references unknown task %q", nodeID, tid),
+					})
+				}
+			}
 		}
 	}
 
@@ -279,6 +364,78 @@ func detectGoalCycle(goals map[string]model.Goal) []string {
 	}
 
 	for id := range goals {
+		if state[id] == 0 {
+			if cyc := dfs(id); len(cyc) > 0 {
+				return cyc
+			}
+		}
+	}
+	return nil
+}
+
+func detectParentGoalCycle(goals map[string]model.Goal) []string {
+	state := make(map[string]int, len(goals))
+	var stack []string
+
+	var dfs func(id string) []string
+	dfs = func(id string) []string {
+		state[id] = 1
+		stack = append(stack, id)
+		p := goals[id].ParentGoal
+		if p != "" && p != id {
+			if _, ok := goals[p]; ok {
+				if state[p] == 1 {
+					return append(append([]string{}, stack...), p)
+				}
+				if state[p] == 0 {
+					if cyc := dfs(p); len(cyc) > 0 {
+						return cyc
+					}
+				}
+			}
+		}
+		stack = stack[:len(stack)-1]
+		state[id] = 2
+		return nil
+	}
+
+	for id := range goals {
+		if state[id] == 0 {
+			if cyc := dfs(id); len(cyc) > 0 {
+				return cyc
+			}
+		}
+	}
+	return nil
+}
+
+func detectParentTaskCycle(tasks map[string]model.Task) []string {
+	state := make(map[string]int, len(tasks))
+	var stack []string
+
+	var dfs func(id string) []string
+	dfs = func(id string) []string {
+		state[id] = 1
+		stack = append(stack, id)
+		p := tasks[id].ParentTask
+		if p != "" && p != id {
+			if _, ok := tasks[p]; ok {
+				if state[p] == 1 {
+					return append(append([]string{}, stack...), p)
+				}
+				if state[p] == 0 {
+					if cyc := dfs(p); len(cyc) > 0 {
+						return cyc
+					}
+				}
+			}
+		}
+		stack = stack[:len(stack)-1]
+		state[id] = 2
+		return nil
+	}
+
+	for id := range tasks {
 		if state[id] == 0 {
 			if cyc := dfs(id); len(cyc) > 0 {
 				return cyc

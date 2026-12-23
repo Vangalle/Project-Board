@@ -134,6 +134,9 @@ func (w *Watcher) collectWatchDirs() []string {
 	add(filepath.Join(snap.Project.ResolvedBoard, "goals"))
 	add(filepath.Join(snap.Project.ResolvedBoard, "tasks"))
 	add(filepath.Join(snap.Project.ResolvedBoard, "comms"))
+	if info, err := os.Stat(filepath.Join(snap.Project.ResolvedBoard, "architectures")); err == nil && info.IsDir() {
+		add(filepath.Join(snap.Project.ResolvedBoard, "architectures"))
+	}
 	return dirs
 }
 

@@ -3,6 +3,7 @@ import { Plus, Search } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type { AgentConfig, G4Palette, Goal, Task, TaskStatus } from '../types';
 import { G4_PALETTES, getStatusVisual, optionClass, STATUS_LABELS, STATUS_ORDER } from '../utils/format';
+import { formatGoalOptionLabel, getGoalSubtreeIds, orderGoalsTree } from '../utils/hierarchy';
 import { TaskCard } from './TaskCard';
 
 interface Props {
@@ -33,9 +34,11 @@ export const KanbanView: React.FC<Props> = ({
   const [dragOverCol, setDragOverCol] = useState<TaskStatus | null>(null);
 
   const cfg = G4_PALETTES[palette];
+  const orderedGoals = useMemo(() => orderGoalsTree(goals), [goals]);
 
   const filteredByCol = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const allowedGoalIds = goalFilter ? getGoalSubtreeIds(goals, goalFilter) : null;
     const map: Record<TaskStatus, Task[]> = {
       unassigned: [],
       assigned: [],
@@ -44,18 +47,18 @@ export const KanbanView: React.FC<Props> = ({
       completed: [],
     };
     for (const t of tasks) {
-      if (goalFilter && t.goal_id !== goalFilter) continue;
+      if (allowedGoalIds && !allowedGoalIds.has(t.goal_id)) continue;
       if (agentFilter && (t.assignee || '') !== agentFilter) continue;
       if (q) {
         const hay = `${t.id} ${t.title} ${t.assignee || ''} ${(t.tags || []).join(' ')} ${
           t.goal_title || ''
-        }`.toLowerCase();
+        } ${t.parent_task || ''}`.toLowerCase();
         if (!hay.includes(q)) continue;
       }
       map[t.effective_status].push(t);
     }
     return map;
-  }, [tasks, goalFilter, agentFilter, search]);
+  }, [tasks, goals, goalFilter, agentFilter, search]);
 
   const handleDragStart = (e: React.DragEvent, task: Task) => {
     e.dataTransfer.setData('text/plain', task.id);
@@ -98,9 +101,9 @@ export const KanbanView: React.FC<Props> = ({
             style={{ backgroundColor: cfg.rootBg, borderColor: cfg.border, color: cfg.textPrimary }}
           >
             <option value="" className={optionClass(palette)}>{t('allGoals')} ({goals.length})</option>
-            {goals.map((g) => (
+            {orderedGoals.map((g) => (
               <option key={g.id} value={g.id} className={optionClass(palette)}>
-                {g.id} // {g.title}
+                {formatGoalOptionLabel(g)}
               </option>
             ))}
           </select>

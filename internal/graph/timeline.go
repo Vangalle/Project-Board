@@ -19,6 +19,9 @@ type TimelineBranch struct {
 type TimelineTaskSummary struct {
 	ID              string           `json:"id"`
 	Title           string           `json:"title"`
+	ParentTask      string           `json:"parent_task,omitempty"`
+	Depth           int              `json:"depth,omitempty"`
+	SubtaskCount    int              `json:"subtask_count,omitempty"`
 	EffectiveStatus model.TaskStatus `json:"effective_status"`
 	StatusLabelZH   string           `json:"status_label_zh"`
 	Assignee        string           `json:"assignee,omitempty"`
@@ -34,6 +37,9 @@ type TimelineNode struct {
 	Status         model.GoalStatus      `json:"status"`
 	Era            string                `json:"era,omitempty"`
 	Branch         string                `json:"branch"`
+	ParentGoal     string                `json:"parent_goal,omitempty"`
+	ChildGoalIDs   []string              `json:"child_goal_ids,omitempty"`
+	Depth          int                   `json:"depth,omitempty"`
 	LaneIndex      int                   `json:"lane_index"`
 	Step           int                   `json:"step"`          // Topological X-coordinate (0, 1, 2...)
 	TopologyRole   string                `json:"topology_role"` // "origin" | "continuation" | "fork" | "merge"
@@ -80,23 +86,44 @@ var branchPalette = []string{
 
 // BuildTimeline computes a Marvel-style branching & merging timeline DAG from goal inherits_from relations.
 func BuildTimeline(snap model.BoardSnapshot) TimelineGraph {
-	tasksByGoal := make(map[string][]TimelineTaskSummary)
+	// Group tasks by goal and order hierarchically (parent task followed by child subtasks)
+	rawByGoal := make(map[string][]model.Task)
 	for _, t := range snap.Tasks {
-		tasksByGoal[t.GoalID] = append(tasksByGoal[t.GoalID], TimelineTaskSummary{
-			ID:              t.ID,
-			Title:           t.Title,
-			EffectiveStatus: t.EffectiveStatus,
-			StatusLabelZH:   t.StatusLabelZH,
-			Assignee:        t.Assignee,
-			Priority:        t.Priority,
-			IsAutoStalled:   t.IsAutoStalled,
-			CommitsCount:    len(t.GitCommits),
-		})
+		rawByGoal[t.GoalID] = append(rawByGoal[t.GoalID], t)
+	}
+	tasksByGoal := make(map[string][]TimelineTaskSummary, len(rawByGoal))
+	for gid, list := range rawByGoal {
+		ordered := orderTasksHierarchically(list)
+		summaries := make([]TimelineTaskSummary, 0, len(ordered))
+		for _, t := range ordered {
+			summaries = append(summaries, TimelineTaskSummary{
+				ID:              t.ID,
+				Title:           t.Title,
+				ParentTask:      t.ParentTask,
+				Depth:           t.Depth,
+				SubtaskCount:    t.SubtaskCount,
+				EffectiveStatus: t.EffectiveStatus,
+				StatusLabelZH:   t.StatusLabelZH,
+				Assignee:        t.Assignee,
+				Priority:        t.Priority,
+				IsAutoStalled:   t.IsAutoStalled,
+				CommitsCount:    len(t.GitCommits),
+			})
+		}
+		tasksByGoal[gid] = summaries
 	}
 
 	goalMap := make(map[string]model.Goal, len(snap.Goals))
+	childGoalIDs := make(map[string][]string)
 	for _, g := range snap.Goals {
 		goalMap[g.ID] = g
+	}
+	for _, g := range snap.Goals {
+		if g.ParentGoal != "" && g.ParentGoal != g.ID {
+			if _, ok := goalMap[g.ParentGoal]; ok {
+				childGoalIDs[g.ParentGoal] = append(childGoalIDs[g.ParentGoal], g.ID)
+			}
+		}
 	}
 
 	// 1. Assign deterministic lane indices: "main" is always Lane 0.
@@ -241,6 +268,9 @@ func BuildTimeline(snap model.BoardSnapshot) TimelineGraph {
 			Status:       g.Status,
 			Era:          g.Era,
 			Branch:       br,
+			ParentGoal:   g.ParentGoal,
+			ChildGoalIDs: childGoalIDs[g.ID],
+			Depth:        g.Depth,
 			LaneIndex:    laneByBranch[br],
 			Step:         st,
 			TopologyRole: role,
@@ -316,4 +346,42 @@ func BuildTimeline(snap model.BoardSnapshot) TimelineGraph {
 		Nodes:        nodes,
 		Edges:        edges,
 	}
+}
+
+func orderTasksHierarchically(tasks []model.Task) []model.Task {
+	byID := make(map[string]model.Task, len(tasks))
+	children := make(map[string][]model.Task)
+	var roots []model.Task
+	for _, t := range tasks {
+		byID[t.ID] = t
+	}
+	for _, t := range tasks {
+		if t.ParentTask != "" && t.ParentTask != t.ID {
+			if _, ok := byID[t.ParentTask]; ok {
+				children[t.ParentTask] = append(children[t.ParentTask], t)
+				continue
+			}
+		}
+		roots = append(roots, t)
+	}
+	out := make([]model.Task, 0, len(tasks))
+	visited := make(map[string]bool, len(tasks))
+	var walk func(t model.Task)
+	walk = func(t model.Task) {
+		if visited[t.ID] {
+			return
+		}
+		visited[t.ID] = true
+		out = append(out, t)
+		for _, ch := range children[t.ID] {
+			walk(ch)
+		}
+	}
+	for _, r := range roots {
+		walk(r)
+	}
+	for _, t := range tasks {
+		walk(t)
+	}
+	return out
 }

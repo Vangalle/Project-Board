@@ -124,6 +124,12 @@ func New(s *store.Store, cfg Config) *Server {
 		api.Get("/comms", srv.handleListComms)
 		api.Post("/comms", srv.handlePostComm)
 		api.Post("/comms/{id}/read", srv.handleMarkCommRead)
+
+		// Architecture Diagrams (Mermaid + Progress Binding)
+		api.Get("/architectures", srv.handleListArchitectures)
+		api.Post("/architectures", srv.handleSaveArchitecture)
+		api.Put("/architectures", srv.handleSaveArchitecture)
+		api.Delete("/architectures/{id}", srv.handleDeleteArchitecture)
 	})
 
 	// Streamable HTTP MCP endpoint for remote or local AI agents

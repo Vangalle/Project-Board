@@ -265,6 +265,75 @@ func TestMCPServerEndToEnd(t *testing.T) {
 	if err != nil || tlRes.IsError {
 		t.Fatalf("get_timeline tool failed: err=%v res=%+v", err, tlRes)
 	}
+
+	// 5. Call create_goal (nested under G-002) & update_goal & create_task with parent_task
+	childGoalRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "create_goal",
+		Arguments: map[string]any{
+			"id":          "G-010",
+			"title":       "Nested Sub-Goal via MCP",
+			"parent_goal": "G-002",
+		},
+	})
+	if err != nil || childGoalRes.IsError {
+		t.Fatalf("create_goal nested failed: err=%v res=%+v", err, childGoalRes)
+	}
+
+	updGoalRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "update_goal",
+		Arguments: map[string]any{
+			"goal_id":     "G-010",
+			"parent_goal": "G-003",
+			"status":      "active",
+		},
+	})
+	if err != nil || updGoalRes.IsError {
+		t.Fatalf("update_goal failed: err=%v res=%+v", err, updGoalRes)
+	}
+
+	subTaskRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "create_task",
+		Arguments: map[string]any{
+			"id":          "T-020",
+			"parent_task": "T-002",
+			"title":       "MCP Nested Sub-Task",
+			"created_by":  "agent-mcp",
+		},
+	})
+	if err != nil || subTaskRes.IsError {
+		t.Fatalf("create_task with parent_task failed: err=%v res=%+v", err, subTaskRes)
+	}
+
+	treeRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "get_tree",
+		Arguments: map[string]any{},
+	})
+	if err != nil || treeRes.IsError {
+		t.Fatalf("get_tree failed: err=%v res=%+v", err, treeRes)
+	}
+
+	// 6. Call save_architecture & get_architectures via MCP
+	saveArchRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "save_architecture",
+		Arguments: map[string]any{
+			"id":      "arch-mcp",
+			"title":   "MCP Architecture",
+			"mermaid": "flowchart LR\n  A[\"Parser\"] --> B[\"MCP\"]",
+			"nodes": map[string]any{
+				"A": map[string]any{"label": "Parser", "tasks": []string{"T-001"}},
+			},
+		},
+	})
+	if err != nil || saveArchRes.IsError {
+		t.Fatalf("save_architecture failed: err=%v res=%+v", err, saveArchRes)
+	}
+	getArchRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "get_architectures",
+		Arguments: map[string]any{},
+	})
+	if err != nil || getArchRes.IsError {
+		t.Fatalf("get_architectures failed: err=%v res=%+v", err, getArchRes)
+	}
 }
 
 func TestEmptyProjectReturnsEmptyArraysNeverNull(t *testing.T) {

@@ -202,6 +202,7 @@ type Goal struct {
 	TimelineBranch string     `yaml:"timeline_branch,omitempty" json:"timeline_branch,omitempty"` // Timeline lane / branch name (e.g. "main", "timeline-ui")
 	Era            string     `yaml:"era,omitempty" json:"era,omitempty"`                         // Optional phase / era grouping (e.g. "Phase 1")
 	OwnerAgent     string     `yaml:"owner_agent,omitempty" json:"owner_agent,omitempty"`
+	ArchNodes      []string   `yaml:"arch_nodes,omitempty" json:"arch_nodes,omitempty"` // Linked Mermaid architecture node IDs
 	Tags           []string   `yaml:"tags,omitempty" json:"tags,omitempty"`
 	CreatedBy      string     `yaml:"created_by,omitempty" json:"created_by,omitempty"`
 	CreatedAt      time.Time  `yaml:"created_at,omitempty" json:"created_at"`
@@ -209,9 +210,12 @@ type Goal struct {
 	TargetDate     *time.Time `yaml:"target_date,omitempty" json:"target_date,omitempty"`
 
 	// Runtime fields
-	Body     string       `yaml:"-" json:"body"`
-	FilePath string       `yaml:"-" json:"file_path"`
-	Progress GoalProgress `yaml:"-" json:"progress"`
+	Body           string       `yaml:"-" json:"body"`
+	FilePath       string       `yaml:"-" json:"file_path"`
+	Progress       GoalProgress `yaml:"-" json:"progress"`
+	Depth          int          `yaml:"-" json:"depth,omitempty"`
+	ChildGoalCount int          `yaml:"-" json:"child_goal_count,omitempty"`
+	AncestorIDs    []string     `yaml:"-" json:"ancestor_ids,omitempty"`
 }
 
 // GoalProgress aggregates completion statistics across tasks in a sub-goal.
@@ -249,6 +253,7 @@ type GitCommitInfo struct {
 type Task struct {
 	ID             string        `yaml:"id" json:"id"`
 	GoalID         string        `yaml:"goal_id" json:"goal_id"`
+	ParentTask     string        `yaml:"parent_task,omitempty" json:"parent_task,omitempty"` // Optional parent task ID for multi-level task branching
 	Title          string        `yaml:"title" json:"title"`
 	Status         TaskStatus    `yaml:"status" json:"status"`
 	Priority       string        `yaml:"priority,omitempty" json:"priority,omitempty"` // P0 | P1 | P2 | P3
@@ -260,6 +265,7 @@ type Task struct {
 	DependsOn      []string      `yaml:"depends_on,omitempty" json:"depends_on,omitempty"`
 	CodeFiles      []CodeFileRef `yaml:"code_files,omitempty" json:"code_files,omitempty"`
 	GitCommits     []string      `yaml:"git_commits,omitempty" json:"git_commits,omitempty"`
+	ArchNodes      []string      `yaml:"arch_nodes,omitempty" json:"arch_nodes,omitempty"` // Linked Mermaid architecture node IDs
 	Tags           []string      `yaml:"tags,omitempty" json:"tags,omitempty"`
 	CreatedBy      string        `yaml:"created_by,omitempty" json:"created_by,omitempty"`
 	CreatedAt      time.Time     `yaml:"created_at,omitempty" json:"created_at"`
@@ -279,6 +285,10 @@ type Task struct {
 	StalledHours        float64         `yaml:"-" json:"stalled_hours,omitempty"`
 	EnrichedCommits     []GitCommitInfo `yaml:"-" json:"enriched_commits,omitempty"`
 	GoalTitle           string          `yaml:"-" json:"goal_title,omitempty"`
+	ParentTaskTitle     string          `yaml:"-" json:"parent_task_title,omitempty"`
+	Depth               int             `yaml:"-" json:"depth,omitempty"`
+	SubtaskCount        int             `yaml:"-" json:"subtask_count,omitempty"`
+	SubtaskProgress     *GoalProgress   `yaml:"-" json:"subtask_progress,omitempty"`
 	ClaimSource         string          `yaml:"-" json:"claim_source,omitempty"` // "self" | "assigned" | ""
 }
 
@@ -332,6 +342,50 @@ type ValidationIssue struct {
 	Hint     string `json:"hint,omitempty"`
 }
 
+// ArchNodeBinding defines optional explicit bindings in an architecture markdown file's frontmatter.
+type ArchNodeBinding struct {
+	Label string   `yaml:"label,omitempty" json:"label,omitempty"`
+	Goals []string `yaml:"goals,omitempty" json:"goals,omitempty"`
+	Tasks []string `yaml:"tasks,omitempty" json:"tasks,omitempty"`
+}
+
+// ArchNodeState is the live progress-resolved state of a single Mermaid node in an architecture diagram.
+type ArchNodeState struct {
+	NodeID   string       `json:"node_id"`
+	Label    string       `json:"label,omitempty"`
+	Status   TaskStatus   `json:"status"` // "completed" | "in_progress" | "assigned" | "stalled" | "unassigned"
+	Progress GoalProgress `json:"progress"`
+	GoalIDs  []string     `json:"goal_ids,omitempty"`
+	TaskIDs  []string     `json:"task_ids,omitempty"`
+}
+
+// ArchSummary summarizes live development progress across all bound architecture nodes.
+type ArchSummary struct {
+	TotalNodes      int     `json:"total_nodes"`
+	CompletedNodes  int     `json:"completed_nodes"`
+	InProgressNodes int     `json:"in_progress_nodes"`
+	AssignedNodes   int     `json:"assigned_nodes"`
+	StalledNodes    int     `json:"stalled_nodes"`
+	UnassignedNodes int     `json:"unassigned_nodes"`
+	Percent         float64 `json:"percent"`
+}
+
+// ArchitectureDoc represents a Mermaid architecture diagram stored in .pboard/architecture.md or .pboard/architectures/*.md.
+type ArchitectureDoc struct {
+	ID        string                     `yaml:"id" json:"id"`
+	Title     string                     `yaml:"title" json:"title"`
+	Order     int                        `yaml:"order,omitempty" json:"order,omitempty"`
+	Nodes     map[string]ArchNodeBinding `yaml:"nodes,omitempty" json:"nodes,omitempty"`
+	UpdatedAt time.Time                  `yaml:"updated_at,omitempty" json:"updated_at,omitempty"`
+
+	// Runtime resolved fields
+	Body        string                   `yaml:"-" json:"body"`
+	Mermaid     string                   `yaml:"-" json:"mermaid"`
+	FilePath    string                   `yaml:"-" json:"file_path"`
+	NodeStates  map[string]ArchNodeState `yaml:"-" json:"node_states"`
+	Summary     ArchSummary              `yaml:"-" json:"summary"`
+}
+
 // BoardSnapshot is the immutable in-memory read model served by HTTP/SSE/MCP.
 type BoardSnapshot struct {
 	Version          int64             `json:"version"`
@@ -340,6 +394,7 @@ type BoardSnapshot struct {
 	Goals            []Goal            `json:"goals"`
 	Tasks            []Task            `json:"tasks"`
 	Comms            []CommMessage     `json:"comms"`
+	Architectures    []ArchitectureDoc `json:"architectures"`
 	Summary          BoardSummary      `json:"summary"`
 	StatusCatalog    []StatusMeta      `json:"status_catalog"`
 	ValidationIssues []ValidationIssue `json:"validation_issues,omitempty"`

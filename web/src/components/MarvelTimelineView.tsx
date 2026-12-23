@@ -18,7 +18,9 @@ interface Props {
   agents: AgentConfig[];
   palette: G4Palette;
   onSelectTask: (taskId: string) => void;
-  onCreateGoal: () => void;
+  onSelectGoal: (goalId: string) => void;
+  onCreateGoal: (parentGoalId?: string) => void;
+  onCreateTask: (goalId: string) => void;
 }
 
 const STEP_GAP = 340;
@@ -40,7 +42,9 @@ export const MarvelTimelineView: React.FC<Props> = ({
   agents,
   palette,
   onSelectTask,
+  onSelectGoal,
   onCreateGoal,
+  onCreateTask,
 }) => {
   const { t } = useI18n();
   const cfg = G4_PALETTES[palette];
@@ -269,7 +273,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
           </div>
 
           <button
-            onClick={onCreateGoal}
+            onClick={() => onCreateGoal()}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 border text-xs font-semibold cursor-pointer"
             style={{
               backgroundColor: cfg.accent,
@@ -614,7 +618,7 @@ export const MarvelTimelineView: React.FC<Props> = ({
                 {t('noGoalsDesc')}
               </div>
               <button
-                onClick={onCreateGoal}
+                onClick={() => onCreateGoal()}
                 className="inline-flex items-center gap-1 px-3 py-1.5 border text-xs font-bold cursor-pointer"
                 style={{
                   backgroundColor: cfg.accent,
@@ -665,35 +669,70 @@ export const MarvelTimelineView: React.FC<Props> = ({
               >
                 {/* Header */}
                 <div
-                  className="px-2.5 py-1.5 flex items-center justify-between gap-2 border-b text-[10.5px]"
+                  className="px-2.5 py-1.5 flex items-center justify-between gap-1.5 border-b text-[10.5px]"
                   style={{ borderColor: cfg.border, backgroundColor: cfg.panelBgAlt }}
                 >
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="font-bold" style={{ color: col }}>
+                  <div className="flex items-center gap-1 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => onSelectGoal(node.id)}
+                      className="font-bold hover:underline cursor-pointer shrink-0"
+                      style={{ color: col }}
+                    >
                       {node.id}
-                    </span>
+                    </button>
                     <span
-                      className="inline-flex items-center gap-0.5 text-[9.5px] px-1 border"
+                      className="inline-flex items-center gap-0.5 text-[9.5px] px-1 border shrink-0"
                       style={{ borderColor: cfg.border, color: cfg.textMuted }}
                     >
                       {node.topology_role === 'fork' && <GitBranch className="w-2.5 h-2.5" />}
                       {node.topology_role === 'merge' && <GitMerge className="w-2.5 h-2.5" />}
                       {t(ROLE_KEYS[node.topology_role])}
                     </span>
+                    {node.parent_goal && (
+                      <span
+                        className="text-[9px] px-1 border truncate"
+                        style={{ borderColor: cfg.border, color: cfg.textMuted }}
+                        title={`parent_goal: ${node.parent_goal}`}
+                      >
+                        ⊂{node.parent_goal}
+                      </span>
+                    )}
                   </div>
-                  <span
-                    className="font-bold"
-                    style={{
-                      color: node.progress.percent >= 100 ? cfg.success : col,
-                    }}
-                  >
-                    {Math.round(node.progress.percent)}%
-                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onCreateGoal(node.id)}
+                      title={t('branchGoalTip')}
+                      className="px-1 border text-[9px] font-bold hover:bg-white/10 cursor-pointer"
+                      style={{ borderColor: `${col}66`, color: col }}
+                    >
+                      +G
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onCreateTask(node.id)}
+                      title={t('branchTaskTip')}
+                      className="px-1 border text-[9px] font-bold hover:bg-white/10 cursor-pointer"
+                      style={{ borderColor: cfg.border, color: cfg.textSecondary }}
+                    >
+                      +T
+                    </button>
+                    <span
+                      className="font-bold ml-0.5"
+                      style={{
+                        color: node.progress.percent >= 100 ? cfg.success : col,
+                      }}
+                    >
+                      {Math.round(node.progress.percent)}%
+                    </span>
+                  </div>
                 </div>
 
                 {/* Title */}
                 <div
-                  className="px-2.5 pt-2 pb-1 text-xs font-semibold line-clamp-1 font-sans-geek"
+                  onClick={() => onSelectGoal(node.id)}
+                  className="px-2.5 pt-2 pb-1 text-xs font-semibold line-clamp-1 font-sans-geek cursor-pointer hover:underline"
                   style={{ color: cfg.textPrimary }}
                   title={node.title}
                 >
@@ -707,31 +746,40 @@ export const MarvelTimelineView: React.FC<Props> = ({
                       {t('noSubTasks')}
                     </div>
                   ) : (
-                    node.tasks.map((t) => {
-                      const vis = getStatusVisual(t.effective_status, palette);
+                    node.tasks.map((tk) => {
+                      const vis = getStatusVisual(tk.effective_status, palette);
+                      const indent = Math.min(tk.depth || 0, 3) * 10;
                       return (
                         <button
-                          key={t.id}
-                          onClick={() => onSelectTask(t.id)}
+                          key={tk.id}
+                          onClick={() => onSelectTask(tk.id)}
                           className="w-full text-left flex items-center gap-1.5 px-1.5 py-0.5 text-[11px] hover:bg-white/8 transition cursor-pointer"
-                          style={{ color: cfg.textPrimary }}
+                          style={{ color: cfg.textPrimary, paddingLeft: 6 + indent }}
                         >
+                          {(tk.depth || 0) > 0 && (
+                            <span className="opacity-45 text-[9.5px] shrink-0">└</span>
+                          )}
                           <span
                             className="w-1.5 h-1.5 rounded-full shrink-0"
                             style={{ backgroundColor: vis.dot }}
                           />
-                          <span className="opacity-55 shrink-0 text-[10px]">{t.id}</span>
-                          <span className="truncate flex-1 font-sans-geek">{t.title}</span>
-                          {t.is_auto_stalled && (
+                          <span className="opacity-55 shrink-0 text-[10px]">{tk.id}</span>
+                          <span className="truncate flex-1 font-sans-geek">{tk.title}</span>
+                          {(tk.subtask_count || 0) > 0 && (
+                            <span className="opacity-55 shrink-0 text-[9.5px]">
+                              +{tk.subtask_count}
+                            </span>
+                          )}
+                          {tk.is_auto_stalled && (
                             <AlertTriangle
                               className="w-3 h-3 shrink-0"
                               style={{ color: cfg.danger }}
                             />
                           )}
-                          {t.commits_count > 0 && (
+                          {tk.commits_count > 0 && (
                             <span className="inline-flex items-center gap-0.5 opacity-55 shrink-0 text-[10px]">
                               <GitCommitHorizontal className="w-2.5 h-2.5" />
-                              {t.commits_count}
+                              {tk.commits_count}
                             </span>
                           )}
                         </button>

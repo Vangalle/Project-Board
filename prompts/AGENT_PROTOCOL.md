@@ -34,11 +34,12 @@
 ├── project-board.index.md           # 项目入口：总目标 + scope + 注册 Agent 与唤醒钩子
 └── .pboard/
     ├── goals/
-    │   └── G-001.md                 # 分目标（支持 parent_goal 树图 & inherits_from 漫威时间线）
+    │   └── G-001.md                 # 分目标（支持 parent_goal 多层目标树 G→G→... & inherits_from 漫威时间线）
     ├── tasks/
-    │   └── T-001.md                 # 任务卡（含状态、agent、时间、关联代码文件、git commit、进度日志）
-    └── comms/
-        └── M-20261222-093000-*.md   # Agent 间交流介质（handoff/question/update/claim_request/review/blocker）
+    │   └── T-001.md                 # 任务卡（支持 parent_task 多层子任务拆分 T→T→...，含状态、agent、代码文件、commit、日志）
+    ├── comms/
+    │   └── M-20261222-093000-*.md   # Agent 间交流介质（handoff/question/update/claim_request/review/blocker）
+    └── architecture.md              # 架构设计图（Mermaid + nodes 进度联动；支持 architectures/*.md 多图）
 ```
 
 ### 1. `project-board.index.md`
@@ -85,11 +86,12 @@ id: G-002
 title: "分目标标题"
 status: active                # planned | active | completed | archived
 order: 2
-parent_goal: ""               # 可选：用于层级树图（Project -> Goal -> Sub-Goal -> Task）
+parent_goal: ""               # 可选：用于多层目标树图（Project -> Goal -> Sub-Goal -> ... -> Task -> Sub-Task）
 inherits_from: ["G-001"]      # 可选：前置继承分目标 ID 列表（形成漫威时间线分支/汇合 DAG）
 timeline_branch: "main"       # 主时间线固定为 "main"；分叉可命名如 "timeline-ui"
 era: "Phase 2"                # 可选：纪元/阶段分组
 owner_agent: "agent-backend"
+arch_nodes: ["mcp_layer"]     # 可选：绑定架构图 Mermaid 节点 ID（自动联动着色）
 tags: ["backend"]
 created_by: "agent-architect"
 created_at: 2026-12-22T09:00:00Z
@@ -106,6 +108,7 @@ updated_at: 2026-12-22T09:00:00Z
 ---
 id: T-001
 goal_id: G-001
+parent_task: ""               # 可选：父任务 ID，支持多层子任务拆分（T -> T -> ...）
 title: "任务标题"
 status: in_progress           # unassigned | assigned | in_progress | stalled | completed
 priority: P1                  # P0 | P1 | P2 | P3
@@ -120,6 +123,7 @@ code_files:
     lines: "1-150"
 git_commits:
   - "a1b2c3d"
+arch_nodes: ["store_engine"]  # 可选：绑定架构图 Mermaid 节点 ID（自动联动着色）
 tags: ["storage"]
 created_by: "agent-architect"
 created_at: 2026-12-22T09:00:00Z
@@ -157,6 +161,26 @@ read_by: []
 
 后端 API 已完成并通过测试，请前端基于 `/api/v1/board` 与 `/api/v1/swimlanes` 开始对接。
 ```
+
+### 5. `.pboard/architecture.md`（及可选 `.pboard/architectures/<id>.md`）
+
+```markdown
+---
+id: architecture
+title: "系统架构设计"
+nodes:
+  store_engine:
+    label: "原子文件存储引擎"
+    goals: ["G-001"]
+    tasks: ["T-001"]
+---
+
+```mermaid
+flowchart TB
+  store_engine["原子文件存储引擎"] --> api_server["HTTP + SSE + MCP Server"]
+```
+```
+> 架构节点与项目进度的联动支持双向声明：在 `architecture.md` 的 `nodes` 中绑定 `goals` / `tasks`，或在任意 `goals/*.md` / `tasks/*.md` 中填写 `arch_nodes: ["node_id"]`，后端会自动合并并按完成度实时着色。
 
 ---
 
