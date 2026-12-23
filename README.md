@@ -44,8 +44,9 @@ When multiple AI coding agents (your terminal lead agent, `codex`, `pi`, etc.) w
 flowchart LR
     subgraph FS["File Medium (Single Source of Truth)"]
         IDX["project-board.index.md<br/>North Star · Scope · Agents"]
-        GOALS[".pboard/goals/*.md<br/>Sub-Goals · Tree & Timeline DAG"]
-        TASKS[".pboard/tasks/*.md<br/>Status · Assignee/Claim · Code & Commits"]
+        GOALS[".pboard/goals/*.md<br/>Multi-Level Goals · Timeline DAG · arch_nodes"]
+        TASKS[".pboard/tasks/*.md<br/>Multi-Level Sub-Tasks · Status · Commits · arch_nodes"]
+        ARCH[".pboard/architecture.md<br/>Mermaid Diagrams · Two-Way Progress Bindings"]
         COMMS[".pboard/comms/*.md<br/>Agent Messages & Handoffs"]
     end
 
@@ -84,23 +85,28 @@ Built-in **4 industrial themes** (top switcher or `[` / `]` keys) and instant **
 - **`TITANIUM`** — Cool titanium monochrome + electric lime signal
 - **`PURE WHITE`** — Pure `#ffffff` canvas + crisp neutral hairlines
 
-Full keyboard navigation (`1`–`6` views, `n` new task, `g` new sub-goal, `p` protocol/validator, `r` reload, `Esc` close):
+Full keyboard navigation (`1`–`6` views, `a` Mermaid Architecture Drawer, `n` new task, `g` new sub-goal, `p` protocol/validator, `r` reload, `Esc` close):
 
 | View | Key | Highlights |
 |---|---|---|
-| **01 Kanban** | `1` | 5 canonical columns with drag-and-drop, filter by Goal/Agent/keyword, inline `@agent` assignment, code file & Git commit badges |
+| **01 Kanban** | `1` | 5 canonical columns with drag-and-drop, filter by Goal subtree / Agent / keyword, nested sub-task badges, inline `@agent` assignment, code file & Git commit badges |
 | **02 Swimlanes** | `2` | Group by **Goal / Agent / Priority**; **dropping a card into an Agent lane assigns & triggers auto-claim** |
-| **03 Timeline** | `3` | Tangent-continuous S-curve branching & merging DAG, glowing progress orbs, hover lineage illumination, pan & zoom |
-| **04 Goal Tree** | `4` | `Project → Sub-Goals → Tasks` progress roll-up in both **SVG Graph** and **collapsible Outline** modes |
+| **03 Timeline** | `3` | Golden-ratio ($\varphi = 1.618$) side-affinity & interval-packed branching DAG, unwavering horizontal mainline, anisotropic pre-tensioned piano-wire drag physics (60fps zero-blur), hover lineage spotlight, `Rhythm` layout toggle, pan & zoom |
+| **04 Goal Tree** | `4` | Arbitrary-depth `Project → G → G → ... → T → T → ...` hierarchy with recursive progress roll-up in **SVG Graph** and **collapsible Outline** modes |
 | **05 Messages** | `5` | `.pboard/comms/*.md` file-backed inter-agent bulletin board (handoffs, claim acks, blockers, reviews, merge reports) |
 | **06 Agent Deck** | `6` | `codex` & `pi` agent pool, live model scanner (Native & WSL), lightweight Git worktrees, Merge Agent, live SSE log console |
+| **Architecture Drawer** | `a` | Floating right-hand **Mermaid v13** architecture diagram panel backed by `.pboard/architecture.md`; live two-way progress coloring, click any node to filter bound tasks (click blank canvas to reset), collapsible bottom drawer |
 
-### 2. Five Canonical Status Tags + 72h Auto-Stalled Guard
+### 2. Multi-Level Goal & Task Branching + Live Mermaid Architecture Sync
+- **Unlimited Nesting (`Project → G → G → ... → T → T → ...`)**: Both Sub-Goals (`parent_goal`) and Tasks (`parent_task`) support arbitrary multi-level decomposition with strict cycle detection (`pboard validate`) and recursive progress roll-up across every view.
+- **File-Backed Architecture Design & Live Progress Coloring**: Store system architecture Mermaid diagrams in `.pboard/architecture.md` (or `.pboard/architectures/*.md`) and bind architecture nodes to Goals/Tasks via `nodes` / `arch_nodes` frontmatter fields. The floating Architecture Drawer (`a`) automatically colors every Mermaid node by real-time task progress (Completed / In Progress / Assigned / Stalled / Unassigned), supports clicking any diagram node to filter its bound tasks, and works seamlessly offline (zero render-blocking font CDNs).
+
+### 3. Five Canonical Status Tags + 72h Auto-Stalled Guard
 - **`unassigned`** · **`assigned`** · **`in_progress`** · **`stalled`** · **`completed`**.
 - **Automatic Stall Detection**: Any `in_progress` task idle longer than `stalled_after_hours` (default **72h / 3 days**) is automatically flagged as **`Stalled`** with elapsed time and resumes `In Progress` as soon as new progress or a commit lands.
 - **Full Ownership Provenance**: Tracks `assignee`, `assigned_by`, and `claimed_by`. Even when an agent in your terminal self-claims a task via MCP, CLI, or direct `.md` edit, the board updates live and clearly labels **`@<agent-id>` + `Self-Claimed`** or **`by @<assigner>`**.
 
-### 3. `codex` & `pi` Control Deck + Live Model Scanner
+### 4. `codex` & `pi` Control Deck + Live Model Scanner
 - **First-class `codex` and `pi` support**: Auto-probes local & WSL binaries/versions, per-agent `sandbox` (`codex`) or `--tools`/`--thinking` (`pi`), custom system prompt append, pause switch, and per-agent concurrency lock.
 - **Live Auto-Scanned Model Picker (Zero Manual Typing)**:
   - `pi`: Runs `pi --list-models` to discover all configured providers & models (with context window and `THINK` badges).
@@ -108,12 +114,12 @@ Full keyboard navigation (`1`–`6` views, `n` new task, `g` new sub-goal, `p` p
   - **Never reads or exposes API keys or credentials.**
 - **Live Streaming Console**: Streams `codex exec --json` / `pi --mode json --no-session` over SSE with instant **`STRUCTURED`** / **`RAW`** toggle and one-click **Stop & Release**.
 
-### 4. Lightweight Worktrees + Merge Agent Coordinator
+### 5. Lightweight Worktrees + Merge Agent Coordinator
 - **Zero-Bloat Isolation**: Agents set to `isolation: worktree` run in `<repo>/.pboard-worktrees/<agent-id>` (`pboard/<agent-id>`), sharing `.git` object storage and automatically adding `.pboard-worktrees/` to `.git/info/exclude`.
 - **Non-Destructive Conflict Preflight**: Uses `git merge-tree --write-tree` to preview `CLEAN` vs `CONFLICT` before touching your working tree.
 - **Merge Agent + Auto-Cleanup**: Dispatch a dedicated **Merge Agent** (e.g. `codex-merger`) to resolve conflicts semantically, verify tests, merge into `main`, and prune temporary worktrees/branches — or use one-click **Fast Git Merge** when clean.
 
-### 5. Cross-Platform & Windows + WSL Support
+### 6. Cross-Platform & Windows + WSL Support
 - Single native binary for **macOS / Linux / Windows** (`bin/pboard.exe`).
 - **Windows Native & WSL as First-Class Equals**: Each agent independently selects `runtime: native` or `runtime: wsl` (optional `wsl_distro` like `Ubuntu`). Automatically translates paths between `D:\Proj` / `\\wsl.localhost\Ubuntu\...` and `/mnt/d/Proj` / `/home/...`.
 
@@ -307,7 +313,7 @@ Open **http://127.0.0.1:8080/?lang=en** (switch themes or toggle **`EN / 中`** 
 http://127.0.0.1:8080/mcp
 ```
 
-Exposes 15 MCP tools (`get_board`, `get_timeline`, `get_tree`, `list_pending_tasks`, `create_goal`, `create_task` with `auto_claim: true`, `claim_task`, `assign_task`, `update_task`, `complete_task`, `release_task`, `post_comm`, `list_comms`, `mark_comm_read`, `validate_board`) plus the protocol resource `pboard://protocol/prompt`.
+Exposes 18 MCP tools (`get_board`, `get_timeline`, `get_tree`, `list_pending_tasks`, `create_goal`, `update_goal`, `create_task` with `parent_task` & `auto_claim: true`, `claim_task`, `assign_task`, `update_task`, `complete_task`, `release_task`, `post_comm`, `list_comms`, `mark_comm_read`, `validate_board`, `get_architectures`, `save_architecture`) plus the protocol resource `pboard://protocol/prompt`.
 
 ### Option B: CLI & Prompt Injection
 
@@ -338,8 +344,9 @@ Full specification: [`prompts/AGENT_PROTOCOL.md`](./prompts/AGENT_PROTOCOL.md)
 <project-root>/
 ├── project-board.index.md          # Project North Star, scope, stalled_after_hours, agent registry
 └── .pboard/
-    ├── goals/G-001.md              # Sub-goals (parent_goal tree + inherits_from timeline DAG)
-    ├── tasks/T-001.md              # Tasks (5 status tags, assignee/assigned_by/claimed_by, code_files, git_commits, log)
+    ├── architecture.md             # Mermaid architecture diagram + nodes ↔ goals/tasks progress bindings
+    ├── goals/G-001.md              # Multi-level sub-goals (parent_goal tree + inherits_from DAG + arch_nodes)
+    ├── tasks/T-001.md              # Multi-level tasks (parent_task, 5 status tags, assignee/claim, commits, arch_nodes)
     └── comms/M-*.md                # File-backed inter-agent messages (handoff, claim, blocker, review, merge)
 ```
 
@@ -359,6 +366,7 @@ Full specification: [`prompts/AGENT_PROTOCOL.md`](./prompts/AGENT_PROTOCOL.md)
 | `/api/v1/tasks/{id}/claim` | `POST` | Atomic concurrency-safe task claim |
 | `/api/v1/tasks/{id}/complete` | `POST` | Complete task with linked `git_commits` & `code_files` |
 | `/api/v1/comms` | `GET`/`POST` | Read/write `.pboard/comms/` messages |
+| `/api/v1/architectures` | `GET`/`POST`/`PUT`/`DELETE` | Read/save/delete `.pboard/architecture.md` Mermaid diagrams & node progress bindings |
 | `/api/v1/agents/control` | `GET` | Agent Deck state (engine probes, WSL distros, active runs, worktrees) |
 | `/api/v1/agents/models` | `GET` | Live model discovery for `codex` / `pi` (Native or WSL) |
 | `/api/v1/agents/{id}/run` / `stop` / `preview` | `POST` | Launch, stop, or dry-run preview `codex` / `pi` execution |

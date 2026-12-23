@@ -44,8 +44,9 @@
 flowchart LR
     subgraph FS["文件介质 (Single Source of Truth)"]
         IDX["project-board.index.md<br/>总目标 · Scope · Agent 配置"]
-        GOALS[".pboard/goals/*.md<br/>分目标 · 树形层级 · 时间线继承"]
-        TASKS[".pboard/tasks/*.md<br/>任务状态 · 分配/认领 · 代码与 Commit"]
+        GOALS[".pboard/goals/*.md<br/>多级分目标 · 时间线继承 · arch_nodes"]
+        TASKS[".pboard/tasks/*.md<br/>多级子任务 · 状态 · Commit · arch_nodes"]
+        ARCH[".pboard/architecture.md<br/>Mermaid 架构图 · 双向进度绑定"]
         COMMS[".pboard/comms/*.md<br/>Agent 协作留言与交接记录"]
     end
 
@@ -84,23 +85,28 @@ flowchart LR
 - `TITANIUM·钛灰`（冷钛灰单色 + 电光青柠）
 - `PURE·纯白`（`#ffffff` 纯净白底 + 中性冷灰精密线框）
 
-支持全键盘快捷键（`1`–`6` 切视图、`n` 新建任务、`g` 新建分目标、`p` 协议与校验、`r` 强制重载、`Esc` 关闭弹窗）：
+支持全键盘快捷键（`1`–`6` 切视图、`a` 架构设计浮窗、`n` 新建任务、`g` 新建分目标、`p` 协议与校验、`r` 强制重载、`Esc` 关闭弹窗）：
 
 | 视图 | 快捷键 | 核心能力 |
 |---|---|---|
-| **01 看板** | `1` | 5 列规范状态拖拽流转、按分目标/Agent/关键词筛选、卡片内联指派 Agent、代码文件与 Git Commit 徽标 |
+| **01 看板** | `1` | 5 列规范状态拖拽流转、按分目标子树/Agent/关键词筛选、多级子任务徽标、卡片内联指派 Agent、代码文件与 Git Commit 徽标 |
 | **02 泳道** | `2` | 支持按 **分目标 / Agent / 优先级** 切换；**「按 Agent 泳道」拖入卡片即自动分配并触发认领** |
-| **03 时间线** | `3` | 丝滑相切 S 曲线分支/汇合时间线、Nexus 进度环节点、悬停高亮上下游继承血缘、拖拽平移与缩放 |
-| **04 目标树图** | `4` | 「项目总目标 → 分目标 → 任务」逐层完成度汇总，支持 **SVG 树形图** 与 **可折叠大纲树** 一键切换 |
+| **03 时间线** | `3` | 黄金分割比（$\varphi = 1.618$）同侧亲和 + 区间复用参差布局、平直主轴、各向异性高预张力钢琴弦物理拖拽（60fps 零模糊）、悬停血缘高亮、「错落节奏」微调、拖拽平移与缩放 |
+| **04 目标树图** | `4` | 任意深度 `项目总目标 → G → G → ... → T → T → ...` 逐层完成度汇总，支持 **SVG 树形图** 与 **可折叠大纲树** 一键切换 |
 | **05 协作消息** | `5` | `.pboard/comms/*.md` Agent 文件留言板（任务交接、分配与认领回执、阻塞告警、代码评审、合并报告） |
 | **06 Agent 控制台** | `6` | `codex` / `pi` 实例池、自动扫描本机与 WSL 支持模型、轻量 Worktree 隔离、Merge Agent 合并、SSE 实时日志流 |
+| **架构设计浮窗** | `a` | 右侧 **Mermaid v13** 架构图浮窗（基于 `.pboard/architecture.md`），按关联任务实时进度自动着色；点击架构节点筛选对应任务、点空白处还原，底部区域支持一键折叠 |
 
-### 2. 五种规范任务进度 Tag + 3 天自动「已搁置」
+### 2. 无限层级目标/任务拆解 + Mermaid 架构图双向进度联动
+- **多层分支树（`Project → G → G → ... → T → T → ...`）**：分目标（`parent_goal`）与任务（`parent_task`）均支持任意层级嵌套，内置严格无环校验（`pboard validate`）与递归进度汇总，贯穿树图、看板、泳道、时间线、CLI、REST 与 MCP。
+- **文档驱动的架构设计图与实时着色**：在 `.pboard/architecture.md`（或 `.pboard/architectures/*.md`）中编写 Mermaid 架构图，并通过 YAML Frontmatter 的 `nodes` / `arch_nodes` 与目标/任务双向绑定。按 `a` 打开右侧浮窗即可查看按最新开发进度自动着色的架构图，点击任意节点精准联动筛选关联任务；全站移除外链字体阻塞，离线秒开。
+
+### 3. 五种规范任务进度 Tag + 3 天自动「已搁置」
 - **`unassigned`（未分配）** · **`assigned`（已分配/未开始）** · **`in_progress`（任务中）** · **`stalled`（已搁置）** · **`completed`（已完成）**。
 - **自动搁置引擎**：任务处于 `in_progress` 且超过 `stalled_after_hours`（默认 **72 小时 / 3 天**）无活动记录时，系统自动判定为 `已搁置` 并高亮显示搁置时长；一旦有新进度或 Commit 更新，自动恢复为 `任务中`。
 - **完整分配与认领溯源**：记录 `assignee`（执行者）、`assigned_by`（分配者）与 `claimed_by`（认领锁定者）。即便你在终端里直接让某个 Agent 自主认领任务（通过 MCP、CLI 或直接编辑 `.md` 文件），看板也会毫秒级刷新并清晰标注 **`@<agent-id>` + `自主认领`** 或 **`by @<分配者>`**。
 
-### 3. `codex` & `pi` 控制面板 + 自动模型扫描
+### 4. `codex` & `pi` 控制面板 + 自动模型扫描
 - **原生支持 `codex` 与 `pi`**：自动探测本机二进制路径与版本，支持按 Agent 独立配置 `sandbox`（codex）或 `--tools` / `--thinking`（pi）、附加角色 Prompt、暂停接单开关与单 Agent 并发锁。
 - **自动扫描可用模型（无需手敲）**：
   - `pi`：自动调用 `pi --list-models` 扫描所有已配置 Provider 的可用模型（含上下文长度与 Thinking 标记）。
@@ -108,12 +114,12 @@ flowchart LR
   - 扫描过程**绝不读取或暴露任何 API Key / 凭证**。
 - **实时流式终端**：通过 SSE 实时推送 `codex exec --json` / `pi --mode json --no-session` 输出，支持 **`STRUCTURED` 结构化事件流** 与 **`RAW` 原始日志** 一键切换，支持随时强停并释放任务认领。
 
-### 4. 轻量 Worktree 隔离 + Merge Agent 合并协调
+### 5. 轻量 Worktree 隔离 + Merge Agent 合并协调
 - **零冗余工作区隔离**：配置为 `isolation: worktree` 的 Agent 会在 `<repo>/.pboard-worktrees/<agent-id>`（分支 `pboard/<agent-id>`）运行——与主仓共享 `.git` 对象库，不重复占用历史空间，并自动写入 `.git/info/exclude` 保持 `git status` 干净。
 - **零接触冲突预检**：通过 `git merge-tree --write-tree` 实时预判每个隔离分支是 `CLEAN` 还是 `CONFLICT`。
 - **Merge Agent 合并 + 自动清理**：可一键唤起指定的 **Merge Agent**（如 `codex-merger`）将隔离分支合并到主分支、按语义解决冲突并跑测试验证，合并成功后自动清理临时 Worktree 与分支（无冲突时也支持一键零 LLM 快速 Git 合并）。
 
-### 5. 跨平台与 Windows + WSL 支持
+### 6. 跨平台与 Windows + WSL 支持
 - 单二进制原生支持 **macOS / Linux / Windows**（`make build-windows` 直接产出 `bin/pboard.exe`）。
 - **Windows 原生与 WSL 同等地位**：每个 Agent 可独立选择 `runtime: native`（Windows 本机）或 `runtime: wsl`（指定 WSL 发行版如 `Ubuntu`），后端自动探测两端 `codex` / `pi` 与可用模型，并自动完成 `D:\Proj` / `\\wsl.localhost\Ubuntu\...` ↔ `/mnt/d/Proj` / `/home/...` 路径转换。
 
@@ -314,7 +320,7 @@ cd ..
 http://127.0.0.1:8080/mcp
 ```
 
-暴露的 15 个核心 MCP 工具包括：`get_board`、`get_timeline`、`get_tree`、`list_pending_tasks`、`create_goal`、`create_task`（支持 `auto_claim: true`）、`claim_task`、`assign_task`、`update_task`、`complete_task`、`release_task`、`post_comm`、`list_comms`、`mark_comm_read`、`validate_board`，以及协议资源 `pboard://protocol/prompt`。
+暴露的 18 个核心 MCP 工具包括：`get_board`、`get_timeline`、`get_tree`、`list_pending_tasks`、`create_goal`、`update_goal`、`create_task`（支持 `parent_task` 与 `auto_claim: true`）、`claim_task`、`assign_task`、`update_task`、`complete_task`、`release_task`、`post_comm`、`list_comms`、`mark_comm_read`、`validate_board`、`get_architectures`、`save_architecture`，以及协议资源 `pboard://protocol/prompt`。
 
 ### 方式 B：CLI + Prompt 注入
 
@@ -345,8 +351,9 @@ http://127.0.0.1:8080/mcp
 <project-root>/
 ├── project-board.index.md          # 项目入口：总目标、scope 范围、stalled 阈值、注册 Agent
 └── .pboard/
-    ├── goals/G-001.md              # 分目标（parent_goal 树层级 + inherits_from 时间线继承）
-    ├── tasks/T-001.md              # 任务卡（5 状态 Tag、assignee/assigned_by/claimed_by、code_files、git_commits、进度日志）
+    ├── architecture.md             # Mermaid 架构设计图 + nodes ↔ 分目标/任务双向进度绑定
+    ├── goals/G-001.md              # 多级分目标（parent_goal 树层级 + inherits_from 时间线继承 + arch_nodes）
+    ├── tasks/T-001.md              # 多级任务卡（parent_task、5 状态 Tag、assignee/claim、commits、arch_nodes）
     └── comms/M-*.md                # Agent 协作消息介质（交接、认领通知、阻塞、评审、合并报告）
 ```
 
@@ -366,6 +373,7 @@ http://127.0.0.1:8080/mcp
 | `/api/v1/tasks/{id}/claim` | `POST` | 原子认领任务（并发安全） |
 | `/api/v1/tasks/{id}/complete` | `POST` | 完成任务并关联 `git_commits` & `code_files` |
 | `/api/v1/comms` | `GET`/`POST` | 读写 `.pboard/comms/` 协作消息文件 |
+| `/api/v1/architectures` | `GET`/`POST`/`PUT`/`DELETE` | 读写/删除 `.pboard/architecture.md` Mermaid 架构图与节点进度绑定 |
 | `/api/v1/agents/control` | `GET` | Agent 控制面板全量状态（引擎探针、WSL 发行版、运行态、Worktrees） |
 | `/api/v1/agents/models` | `GET` | 实时扫描 `codex` / `pi`（Native 或 WSL）已支持的模型列表 |
 | `/api/v1/agents/{id}/run` / `stop` / `preview` | `POST` | 启动 / 强停 / 预览 `codex` 或 `pi` 执行 |
