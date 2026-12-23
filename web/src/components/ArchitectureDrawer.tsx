@@ -156,11 +156,12 @@ export const ArchitectureDrawer: React.FC<Props> = ({
   const scrollRef = useRef<HTMLDivElement>(null);
   const dragState = useRef<{
     active: boolean;
+    moved: boolean;
     startX: number;
     startY: number;
     scrollLeft: number;
     scrollTop: number;
-  }>({ active: false, startX: 0, startY: 0, scrollLeft: 0, scrollTop: 0 });
+  }>({ active: false, moved: false, startX: 0, startY: 0, scrollLeft: 0, scrollTop: 0 });
 
   // Editor state
   const [creatingNew, setCreatingNew] = useState(false);
@@ -221,6 +222,24 @@ export const ArchitectureDrawer: React.FC<Props> = ({
 
   const goalMap = useMemo(() => new Map(goals.map((g) => [g.id, g])), [goals]);
   const taskMap = useMemo(() => new Map(tasks.map((tk) => [tk.id, tk])), [tasks]);
+
+  // All bound tasks across the current architecture diagram (deduplicated, annotated with their bound node IDs)
+  const allBoundTaskEntries = useMemo(() => {
+    const map = new Map<string, { task: Task; nodeIds: string[] }>();
+    for (const ns of nodeList) {
+      for (const tid of ns.task_ids || []) {
+        const tk = taskMap.get(tid);
+        if (!tk) continue;
+        const entry = map.get(tid);
+        if (entry) {
+          if (!entry.nodeIds.includes(ns.node_id)) entry.nodeIds.push(ns.node_id);
+        } else {
+          map.set(tid, { task: tk, nodeIds: [ns.node_id] });
+        }
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.task.id.localeCompare(b.task.id));
+  }, [nodeList, taskMap]);
 
   // Render Mermaid diagram whenever source, node states, palette, or colorSync changes
   useEffect(() => {
@@ -289,7 +308,7 @@ export const ArchitectureDrawer: React.FC<Props> = ({
     };
   }, [activeDoc, colorSync, cfg.isLight, mode]);
 
-  // Attach interactive click & highlight styles to bound Mermaid SVG nodes
+  // Tag bound Mermaid SVG nodes with data-arch-node & visual highlight (click handled via canvas delegation)
   useEffect(() => {
     const host = svgHostRef.current;
     if (!host || !svgMarkup || !activeDoc?.node_states) return;
@@ -297,13 +316,17 @@ export const ArchitectureDrawer: React.FC<Props> = ({
     const boundIds = Object.keys(activeDoc.node_states);
     if (boundIds.length === 0) return;
 
-    const cleanups: (() => void)[] = [];
-    const nodeGroups = host.querySelectorAll<SVGGElement>('g.node, g.statediagram-state, g.cluster');
-
+    const nodeGroups = host.querySelectorAll<SVGGElement>(
+      'g[data-id], g.node, g.statediagram-state, g.cluster'
+    );
     nodeGroups.forEach((g) => {
+      const cls = g.getAttribute('class') || '';
+      if (cls.includes('edgePath') || cls.includes('flowchart-link')) return;
+      const dataId = g.getAttribute('data-id') || '';
       const domId = g.getAttribute('id') || '';
       const matched = boundIds.find(
         (nid) =>
+          dataId === nid ||
           domId === nid ||
           domId.startsWith(`flowchart-${nid}-`) ||
           domId.startsWith(`state-${nid}-`) ||
@@ -313,23 +336,19 @@ export const ArchitectureDrawer: React.FC<Props> = ({
 
       g.style.cursor = 'pointer';
       g.setAttribute('data-arch-node', matched);
-      if (selectedNodeId === matched) {
-        g.style.filter = `drop-shadow(0 0 8px ${cfg.accent})`;
+      if (selectedNodeId) {
+        if (selectedNodeId === matched) {
+          g.style.filter = `drop-shadow(0 0 10px ${cfg.accent})`;
+          g.style.opacity = '1';
+        } else {
+          g.style.filter = '';
+          g.style.opacity = '0.45';
+        }
       } else {
         g.style.filter = '';
+        g.style.opacity = '1';
       }
-
-      const onClick = (ev: MouseEvent) => {
-        ev.stopPropagation();
-        setSelectedNodeId((cur) => (cur === matched ? null : matched));
-      };
-      g.addEventListener('click', onClick);
-      cleanups.push(() => g.removeEventListener('click', onClick));
     });
-
-    return () => {
-      cleanups.forEach((fn) => fn());
-    };
   }, [svgMarkup, activeDoc, selectedNodeId, cfg.accent]);
 
   const fitDiagram = useCallback(() => {
@@ -348,11 +367,22 @@ export const ArchitectureDrawer: React.FC<Props> = ({
   }, [zoom]);
 
   const onMouseDown = (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest('[data-arch-node]')) return;
+    if ((e.target as Element | null)?.closest?.('[data-arch-node]')) {
+      dragState.current = {
+        active: false,
+        moved: false,
+        startX: e.clientX,
+        startY: e.clientY,
+        scrollLeft: 0,
+        scrollTop: 0,
+      };
+      return;
+    }
     const el = scrollRef.current;
     if (!el) return;
     dragState.current = {
       active: true,
+      moved: false,
       startX: e.clientX,
       startY: e.clientY,
       scrollLeft: el.scrollLeft,
@@ -364,12 +394,33 @@ export const ArchitectureDrawer: React.FC<Props> = ({
     if (!dragState.current.active || !scrollRef.current) return;
     const dx = e.clientX - dragState.current.startX;
     const dy = e.clientY - dragState.current.startY;
+    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+      dragState.current.moved = true;
+    }
     scrollRef.current.scrollLeft = dragState.current.scrollLeft - dx;
     scrollRef.current.scrollTop = dragState.current.scrollTop - dy;
   };
 
   const endDrag = () => {
     dragState.current.active = false;
+  };
+
+  const handleCanvasClick = (e: React.MouseEvent) => {
+    if (dragState.current.moved) {
+      dragState.current.moved = false;
+      return;
+    }
+    const target = e.target as Element | null;
+    const nodeEl = target?.closest?.('[data-arch-node]');
+    if (nodeEl) {
+      const nid = nodeEl.getAttribute('data-arch-node');
+      if (nid) {
+        setSelectedNodeId(nid);
+        return;
+      }
+    }
+    // Clicked blank space in diagram -> restore all bound tasks
+    setSelectedNodeId(null);
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -792,6 +843,7 @@ export const ArchitectureDrawer: React.FC<Props> = ({
             onMouseMove={onMouseMove}
             onMouseUp={endDrag}
             onMouseLeave={endDrag}
+            onClick={handleCanvasClick}
             className={`flex-1 min-h-[220px] overflow-auto relative cursor-grab active:cursor-grabbing select-none p-4 ${
               cfg.isLight ? 'dot-matrix-light' : 'dot-matrix-bg'
             }`}
@@ -816,107 +868,72 @@ export const ArchitectureDrawer: React.FC<Props> = ({
             )}
           </div>
 
-          {/* Bottom Bound Nodes Bar & Selected Node Inspector */}
+          {/* Bottom Bound Nodes & Tasks Panel:
+              - When a Mermaid node is selected: displays that selected node's linked goals & tasks.
+              - When no node is selected (or blank canvas clicked): displays all bound nodes & all bound tasks. */}
           <div
-            className="shrink-0 max-h-[42%] overflow-y-auto border-t p-3 space-y-2.5 text-xs"
+            className="shrink-0 max-h-[44%] overflow-y-auto border-t p-3 space-y-2.5 text-xs"
             style={{ backgroundColor: cfg.panelBgAlt, borderColor: cfg.border }}
           >
-            <div className="flex items-center justify-between gap-2 text-[11px]">
-              <span className="font-semibold" style={{ color: cfg.textSecondary }}>
-                {t('archBoundNodes')} ({nodeList.length})
-              </span>
-              <span className="text-[10px] truncate" style={{ color: cfg.textMuted }}>
-                {t('archClickHint')}
-              </span>
-            </div>
+            {selectedNode ? (
+              (() => {
+                const vis = getStatusVisual(selectedNode.status, palette);
+                const pct = Math.round(selectedNode.progress.percent || 0);
+                const linkedTasks = (selectedNode.task_ids || [])
+                  .map((tid) => taskMap.get(tid))
+                  .filter((tk): tk is Task => Boolean(tk));
 
-            {nodeList.length === 0 ? (
-              <div
-                className="p-2.5 border border-dashed text-[11px] font-sans-geek"
-                style={{ borderColor: cfg.border, color: cfg.textMuted }}
-              >
-                {t('archNoBoundNodes')}
-              </div>
-            ) : (
-              <div className="flex flex-wrap gap-1.5">
-                {nodeList.map((ns) => {
-                  const vis = getStatusVisual(ns.status, palette);
-                  const isSel = selectedNodeId === ns.node_id;
-                  return (
-                    <button
-                      key={ns.node_id}
-                      type="button"
-                      onClick={() =>
-                        setSelectedNodeId((cur) => (cur === ns.node_id ? null : ns.node_id))
-                      }
-                      className="inline-flex items-center gap-1.5 px-2 py-1 border text-[11px] cursor-pointer transition"
-                      style={{
-                        borderColor: isSel ? cfg.accent : vis.badgeBorder,
-                        backgroundColor: isSel ? cfg.accentSoft : vis.badgeBg,
-                        color: isSel ? cfg.accentText : vis.badgeText,
-                      }}
-                    >
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: vis.dot }}
-                      />
-                      <span className="font-bold">{ns.node_id}</span>
-                      {ns.label && ns.label !== ns.node_id && (
-                        <span className="font-sans-geek opacity-85 max-w-[120px] truncate">
-                          {ns.label}
+                return (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: vis.dot }}
+                        />
+                        <span className="font-bold shrink-0" style={{ color: cfg.accentText }}>
+                          {selectedNode.node_id}
                         </span>
-                      )}
-                      {ns.progress.total > 0 && (
-                        <span className="opacity-75 text-[10px]">
-                          {ns.progress.completed}/{ns.progress.total}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Selected Node Drill-Down Card */}
-            {selectedNode && (() => {
-              const vis = getStatusVisual(selectedNode.status, palette);
-              const pct = Math.round(selectedNode.progress.percent || 0);
-              return (
-                <div
-                  className="p-3 border space-y-2"
-                  style={{ borderColor: cfg.accent, backgroundColor: cfg.rootBg }}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-bold" style={{ color: cfg.accentText }}>
-                        {selectedNode.node_id}
-                      </span>
-                      {selectedNode.label && selectedNode.label !== selectedNode.node_id && (
-                        <span className="font-sans-geek font-semibold truncate">
-                          {selectedNode.label}
-                        </span>
-                      )}
-                    </div>
-                    <span
-                      className="text-[10px] px-1.5 py-0.2 border font-semibold shrink-0"
-                      style={{
-                        backgroundColor: vis.badgeBg,
-                        color: vis.badgeText,
-                        borderColor: vis.badgeBorder,
-                      }}
-                    >
-                      {statusLabel(selectedNode.status)} · {selectedNode.progress.completed}/
-                      {selectedNode.progress.total} ({pct}%)
-                    </span>
-                  </div>
-
-                  {/* Linked Goals */}
-                  {selectedNode.goal_ids && selectedNode.goal_ids.length > 0 && (
-                    <div className="space-y-1">
-                      <div className="text-[10px]" style={{ color: cfg.textMuted }}>
-                        {t('archLinkedGoals')} ({selectedNode.goal_ids.length})
+                        {selectedNode.label && selectedNode.label !== selectedNode.node_id && (
+                          <span className="font-sans-geek font-semibold truncate">
+                            {selectedNode.label}
+                          </span>
+                        )}
                       </div>
-                      <div className="flex flex-wrap gap-1">
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span
+                          className="text-[10px] px-1.5 py-0.5 border font-semibold"
+                          style={{
+                            backgroundColor: vis.badgeBg,
+                            color: vis.badgeText,
+                            borderColor: vis.badgeBorder,
+                          }}
+                        >
+                          {statusLabel(selectedNode.status)} · {selectedNode.progress.completed}/
+                          {selectedNode.progress.total} ({pct}%)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedNodeId(null)}
+                          className="px-2 py-0.5 border text-[10.5px] cursor-pointer hover:bg-white/10"
+                          style={{
+                            borderColor: cfg.borderStrong,
+                            backgroundColor: cfg.rootBg,
+                            color: cfg.textSecondary,
+                          }}
+                        >
+                          {t('archClearSelection')}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Linked Goals */}
+                    {selectedNode.goal_ids && selectedNode.goal_ids.length > 0 && (
+                      <div className="flex items-center flex-wrap gap-1.5">
+                        <span className="text-[10px]" style={{ color: cfg.textMuted }}>
+                          {t('archLinkedGoals')}:
+                        </span>
                         {selectedNode.goal_ids.map((gid) => {
                           const g = goalMap.get(gid);
                           return (
@@ -925,7 +942,11 @@ export const ArchitectureDrawer: React.FC<Props> = ({
                               type="button"
                               onClick={() => onSelectGoal(gid)}
                               className="px-2 py-0.5 border text-[11px] hover:bg-white/10 cursor-pointer"
-                              style={{ borderColor: cfg.borderStrong, color: cfg.accentText }}
+                              style={{
+                                borderColor: cfg.borderStrong,
+                                backgroundColor: cfg.rootBg,
+                                color: cfg.accentText,
+                              }}
                             >
                               {gid}
                               {g ? ` · ${g.title}` : ''}
@@ -933,48 +954,174 @@ export const ArchitectureDrawer: React.FC<Props> = ({
                           );
                         })}
                       </div>
-                    </div>
-                  )}
+                    )}
 
-                  {/* Linked Tasks */}
-                  {selectedNode.task_ids && selectedNode.task_ids.length > 0 && (
+                    {/* Tasks bound to the selected node */}
                     <div className="space-y-1">
-                      <div className="text-[10px]" style={{ color: cfg.textMuted }}>
-                        {t('archLinkedTasks')} ({selectedNode.task_ids.length})
+                      <div className="text-[10.5px] font-semibold" style={{ color: cfg.textMuted }}>
+                        {t('archLinkedTasks')} ({linkedTasks.length})
                       </div>
-                      <div className="space-y-1 max-h-28 overflow-y-auto">
-                        {selectedNode.task_ids.map((tid) => {
-                          const tk = taskMap.get(tid);
-                          if (!tk) return null;
+                      {linkedTasks.length === 0 ? (
+                        <div
+                          className="p-2.5 border border-dashed text-[11px] font-sans-geek"
+                          style={{ borderColor: cfg.border, color: cfg.textMuted }}
+                        >
+                          {t('archNoTasksForNode')}
+                        </div>
+                      ) : (
+                        <div className="space-y-1">
+                          {linkedTasks.map((tk) => {
+                            const tvis = getStatusVisual(tk.effective_status, palette);
+                            return (
+                              <button
+                                key={tk.id}
+                                type="button"
+                                onClick={() => onSelectTask(tk.id)}
+                                className="w-full text-left flex items-center justify-between gap-2 px-2.5 py-1.5 border hover:bg-white/10 cursor-pointer text-[11px]"
+                                style={{ borderColor: cfg.border, backgroundColor: cfg.rootBg }}
+                              >
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span
+                                    className="w-2 h-2 rounded-full shrink-0"
+                                    style={{ backgroundColor: tvis.dot }}
+                                  />
+                                  <span className="font-semibold shrink-0">{tk.id}</span>
+                                  {tk.goal_id && (
+                                    <span
+                                      className="text-[9.5px] px-1 border shrink-0"
+                                      style={{ borderColor: cfg.border, color: cfg.textMuted }}
+                                    >
+                                      {tk.goal_id}
+                                    </span>
+                                  )}
+                                  <span className="font-sans-geek truncate">{tk.title}</span>
+                                </div>
+                                <span
+                                  className="text-[10px] px-1.5 border shrink-0"
+                                  style={{
+                                    backgroundColor: tvis.badgeBg,
+                                    color: tvis.badgeText,
+                                    borderColor: tvis.badgeBorder,
+                                  }}
+                                >
+                                  {statusLabel(tk.effective_status)}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()
+            ) : (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-semibold" style={{ color: cfg.textSecondary }}>
+                    {t('archBoundNodes')} ({nodeList.length}) · {t('archAllBoundTasks')} (
+                    {allBoundTaskEntries.length})
+                  </span>
+                  <span className="text-[10px] truncate" style={{ color: cfg.textMuted }}>
+                    {t('archClickHint')}
+                  </span>
+                </div>
+
+                {nodeList.length === 0 ? (
+                  <div
+                    className="p-2.5 border border-dashed text-[11px] font-sans-geek"
+                    style={{ borderColor: cfg.border, color: cfg.textMuted }}
+                  >
+                    {t('archNoBoundNodes')}
+                  </div>
+                ) : (
+                  <>
+                    {/* Compact clickable node filter chips */}
+                    <div className="flex flex-wrap gap-1.5">
+                      {nodeList.map((ns) => {
+                        const vis = getStatusVisual(ns.status, palette);
+                        return (
+                          <button
+                            key={ns.node_id}
+                            type="button"
+                            onClick={() => setSelectedNodeId(ns.node_id)}
+                            className="inline-flex items-center gap-1.5 px-2 py-0.5 border text-[10.5px] cursor-pointer hover:brightness-110 transition"
+                            style={{
+                              borderColor: vis.badgeBorder,
+                              backgroundColor: vis.badgeBg,
+                              color: vis.badgeText,
+                            }}
+                          >
+                            <span
+                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                              style={{ backgroundColor: vis.dot }}
+                            />
+                            <span className="font-bold">{ns.node_id}</span>
+                            {ns.progress.total > 0 && (
+                              <span className="opacity-75 text-[10px]">
+                                {ns.progress.completed}/{ns.progress.total}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* All bound tasks list */}
+                    {allBoundTaskEntries.length > 0 && (
+                      <div className="space-y-1">
+                        {allBoundTaskEntries.map(({ task: tk, nodeIds }) => {
                           const tvis = getStatusVisual(tk.effective_status, palette);
                           return (
                             <button
-                              key={tid}
+                              key={tk.id}
                               type="button"
-                              onClick={() => onSelectTask(tid)}
-                              className="w-full text-left flex items-center justify-between gap-2 px-2 py-1 border hover:bg-white/10 cursor-pointer text-[11px]"
-                              style={{ borderColor: cfg.border, backgroundColor: cfg.panelBg }}
+                              onClick={() => onSelectTask(tk.id)}
+                              className="w-full text-left flex items-center justify-between gap-2 px-2.5 py-1.5 border hover:bg-white/10 cursor-pointer text-[11px]"
+                              style={{ borderColor: cfg.border, backgroundColor: cfg.rootBg }}
                             >
                               <div className="flex items-center gap-1.5 min-w-0">
                                 <span
-                                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                                  className="w-2 h-2 rounded-full shrink-0"
                                   style={{ backgroundColor: tvis.dot }}
                                 />
                                 <span className="font-semibold shrink-0">{tk.id}</span>
                                 <span className="font-sans-geek truncate">{tk.title}</span>
                               </div>
-                              <span className="text-[10px] shrink-0" style={{ color: tvis.badgeText }}>
-                                {statusLabel(tk.effective_status)}
-                              </span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {nodeIds.map((nid) => (
+                                  <span
+                                    key={nid}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setSelectedNodeId(nid);
+                                    }}
+                                    className="text-[9.5px] px-1 border hover:underline"
+                                    style={{ borderColor: `${cfg.info}55`, color: cfg.info }}
+                                  >
+                                    {nid}
+                                  </span>
+                                ))}
+                                <span
+                                  className="text-[10px] px-1.5 border"
+                                  style={{
+                                    backgroundColor: tvis.badgeBg,
+                                    color: tvis.badgeText,
+                                    borderColor: tvis.badgeBorder,
+                                  }}
+                                >
+                                  {statusLabel(tk.effective_status)}
+                                </span>
+                              </div>
                             </button>
                           );
                         })}
                       </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
+                    )}
+                  </>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
