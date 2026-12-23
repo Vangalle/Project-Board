@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ChevronDown,
+  ChevronUp,
   Code2,
   Eye,
   Maximize2,
@@ -148,6 +150,7 @@ export const ArchitectureDrawer: React.FC<Props> = ({
   const [colorSync, setColorSync] = useState(true);
   const [zoom, setZoom] = useState(1);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [bottomCollapsed, setBottomCollapsed] = useState(false);
 
   // Mermaid render state
   const [svgMarkup, setSvgMarkup] = useState<string>('');
@@ -416,6 +419,7 @@ export const ArchitectureDrawer: React.FC<Props> = ({
       const nid = nodeEl.getAttribute('data-arch-node');
       if (nid) {
         setSelectedNodeId(nid);
+        setBottomCollapsed(false);
         return;
       }
     }
@@ -868,24 +872,30 @@ export const ArchitectureDrawer: React.FC<Props> = ({
             )}
           </div>
 
-          {/* Bottom Bound Nodes & Tasks Panel:
+          {/* Bottom Bound Nodes & Tasks Panel (collapsible):
+              - Header bar stays pinned at the bottom with Collapse/Expand toggle so the diagram can use full height.
               - When a Mermaid node is selected: displays that selected node's linked goals & tasks.
               - When no node is selected (or blank canvas clicked): displays all bound nodes & all bound tasks. */}
           <div
-            className="shrink-0 max-h-[44%] overflow-y-auto border-t p-3 space-y-2.5 text-xs"
+            className={`shrink-0 border-t flex flex-col text-xs ${
+              bottomCollapsed ? '' : 'max-h-[44%]'
+            }`}
             style={{ backgroundColor: cfg.panelBgAlt, borderColor: cfg.border }}
           >
-            {selectedNode ? (
-              (() => {
-                const vis = getStatusVisual(selectedNode.status, palette);
-                const pct = Math.round(selectedNode.progress.percent || 0);
-                const linkedTasks = (selectedNode.task_ids || [])
-                  .map((tid) => taskMap.get(tid))
-                  .filter((tk): tk is Task => Boolean(tk));
-
-                return (
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
+            {/* Always-visible Collapsible Header Bar */}
+            <div
+              onClick={() => setBottomCollapsed((v) => !v)}
+              className="shrink-0 flex items-center justify-between gap-2 px-3 py-2 cursor-pointer hover:bg-white/5 select-none"
+              style={{
+                borderBottom: bottomCollapsed ? undefined : `1px solid ${cfg.border}`,
+              }}
+            >
+              {selectedNode ? (
+                (() => {
+                  const vis = getStatusVisual(selectedNode.status, palette);
+                  const pct = Math.round(selectedNode.progress.percent || 0);
+                  return (
+                    <>
                       <div className="flex items-center gap-2 min-w-0">
                         <span
                           className="w-2.5 h-2.5 rounded-full shrink-0"
@@ -901,7 +911,10 @@ export const ArchitectureDrawer: React.FC<Props> = ({
                         )}
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div
+                        className="flex items-center gap-1.5 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <span
                           className="text-[10px] px-1.5 py-0.5 border font-semibold"
                           style={{
@@ -925,109 +938,165 @@ export const ArchitectureDrawer: React.FC<Props> = ({
                         >
                           {t('archClearSelection')}
                         </button>
-                      </div>
-                    </div>
-
-                    {/* Linked Goals */}
-                    {selectedNode.goal_ids && selectedNode.goal_ids.length > 0 && (
-                      <div className="flex items-center flex-wrap gap-1.5">
-                        <span className="text-[10px]" style={{ color: cfg.textMuted }}>
-                          {t('archLinkedGoals')}:
-                        </span>
-                        {selectedNode.goal_ids.map((gid) => {
-                          const g = goalMap.get(gid);
-                          return (
-                            <button
-                              key={gid}
-                              type="button"
-                              onClick={() => onSelectGoal(gid)}
-                              className="px-2 py-0.5 border text-[11px] hover:bg-white/10 cursor-pointer"
-                              style={{
-                                borderColor: cfg.borderStrong,
-                                backgroundColor: cfg.rootBg,
-                                color: cfg.accentText,
-                              }}
-                            >
-                              {gid}
-                              {g ? ` · ${g.title}` : ''}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {/* Tasks bound to the selected node */}
-                    <div className="space-y-1">
-                      <div className="text-[10.5px] font-semibold" style={{ color: cfg.textMuted }}>
-                        {t('archLinkedTasks')} ({linkedTasks.length})
-                      </div>
-                      {linkedTasks.length === 0 ? (
-                        <div
-                          className="p-2.5 border border-dashed text-[11px] font-sans-geek"
-                          style={{ borderColor: cfg.border, color: cfg.textMuted }}
+                        <button
+                          type="button"
+                          onClick={() => setBottomCollapsed((v) => !v)}
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 border text-[10.5px] cursor-pointer hover:bg-white/10"
+                          style={{
+                            borderColor: cfg.border,
+                            backgroundColor: cfg.rootBg,
+                            color: cfg.textMuted,
+                          }}
+                          title={bottomCollapsed ? t('archExpandBottom') : t('archCollapseBottom')}
                         >
-                          {t('archNoTasksForNode')}
-                        </div>
-                      ) : (
-                        <div className="space-y-1">
-                          {linkedTasks.map((tk) => {
-                            const tvis = getStatusVisual(tk.effective_status, palette);
-                            return (
-                              <button
-                                key={tk.id}
-                                type="button"
-                                onClick={() => onSelectTask(tk.id)}
-                                className="w-full text-left flex items-center justify-between gap-2 px-2.5 py-1.5 border hover:bg-white/10 cursor-pointer text-[11px]"
-                                style={{ borderColor: cfg.border, backgroundColor: cfg.rootBg }}
-                              >
-                                <div className="flex items-center gap-1.5 min-w-0">
-                                  <span
-                                    className="w-2 h-2 rounded-full shrink-0"
-                                    style={{ backgroundColor: tvis.dot }}
-                                  />
-                                  <span className="font-semibold shrink-0">{tk.id}</span>
-                                  {tk.goal_id && (
-                                    <span
-                                      className="text-[9.5px] px-1 border shrink-0"
-                                      style={{ borderColor: cfg.border, color: cfg.textMuted }}
-                                    >
-                                      {tk.goal_id}
-                                    </span>
-                                  )}
-                                  <span className="font-sans-geek truncate">{tk.title}</span>
-                                </div>
-                                <span
-                                  className="text-[10px] px-1.5 border shrink-0"
+                          {bottomCollapsed ? (
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          )}
+                          <span>{bottomCollapsed ? t('archExpandBottom') : t('archCollapseBottom')}</span>
+                        </button>
+                      </div>
+                    </>
+                  );
+                })()
+              ) : (
+                <>
+                  <div className="flex items-center gap-2 min-w-0 text-[11px]">
+                    <span className="font-semibold shrink-0" style={{ color: cfg.textSecondary }}>
+                      {t('archBoundNodes')} ({nodeList.length}) · {t('archAllBoundTasks')} (
+                      {allBoundTaskEntries.length})
+                    </span>
+                    {!bottomCollapsed && (
+                      <span className="text-[10px] truncate hidden sm:inline" style={{ color: cfg.textMuted }}>
+                        {t('archClickHint')}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setBottomCollapsed((v) => !v);
+                    }}
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 border text-[10.5px] cursor-pointer hover:bg-white/10 shrink-0"
+                    style={{
+                      borderColor: cfg.border,
+                      backgroundColor: cfg.rootBg,
+                      color: cfg.textMuted,
+                    }}
+                    title={bottomCollapsed ? t('archExpandBottom') : t('archCollapseBottom')}
+                  >
+                    {bottomCollapsed ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                    <span>{bottomCollapsed ? t('archExpandBottom') : t('archCollapseBottom')}</span>
+                  </button>
+                </>
+              )}
+            </div>
+
+            {/* Collapsible Body */}
+            {!bottomCollapsed && (
+              <div className="overflow-y-auto p-3 space-y-2.5">
+                {selectedNode ? (
+                  (() => {
+                    const linkedTasks = (selectedNode.task_ids || [])
+                      .map((tid) => taskMap.get(tid))
+                      .filter((tk): tk is Task => Boolean(tk));
+
+                    return (
+                      <div className="space-y-2.5">
+                        {/* Linked Goals */}
+                        {selectedNode.goal_ids && selectedNode.goal_ids.length > 0 && (
+                          <div className="flex items-center flex-wrap gap-1.5">
+                            <span className="text-[10px]" style={{ color: cfg.textMuted }}>
+                              {t('archLinkedGoals')}:
+                            </span>
+                            {selectedNode.goal_ids.map((gid) => {
+                              const g = goalMap.get(gid);
+                              return (
+                                <button
+                                  key={gid}
+                                  type="button"
+                                  onClick={() => onSelectGoal(gid)}
+                                  className="px-2 py-0.5 border text-[11px] hover:bg-white/10 cursor-pointer"
                                   style={{
-                                    backgroundColor: tvis.badgeBg,
-                                    color: tvis.badgeText,
-                                    borderColor: tvis.badgeBorder,
+                                    borderColor: cfg.borderStrong,
+                                    backgroundColor: cfg.rootBg,
+                                    color: cfg.accentText,
                                   }}
                                 >
-                                  {statusLabel(tk.effective_status)}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })()
-            ) : (
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="font-semibold" style={{ color: cfg.textSecondary }}>
-                    {t('archBoundNodes')} ({nodeList.length}) · {t('archAllBoundTasks')} (
-                    {allBoundTaskEntries.length})
-                  </span>
-                  <span className="text-[10px] truncate" style={{ color: cfg.textMuted }}>
-                    {t('archClickHint')}
-                  </span>
-                </div>
+                                  {gid}
+                                  {g ? ` · ${g.title}` : ''}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
 
-                {nodeList.length === 0 ? (
+                        {/* Tasks bound to the selected node */}
+                        <div className="space-y-1">
+                          <div className="text-[10.5px] font-semibold" style={{ color: cfg.textMuted }}>
+                            {t('archLinkedTasks')} ({linkedTasks.length})
+                          </div>
+                          {linkedTasks.length === 0 ? (
+                            <div
+                              className="p-2.5 border border-dashed text-[11px] font-sans-geek"
+                              style={{ borderColor: cfg.border, color: cfg.textMuted }}
+                            >
+                              {t('archNoTasksForNode')}
+                            </div>
+                          ) : (
+                            <div className="space-y-1">
+                              {linkedTasks.map((tk) => {
+                                const tvis = getStatusVisual(tk.effective_status, palette);
+                                return (
+                                  <button
+                                    key={tk.id}
+                                    type="button"
+                                    onClick={() => onSelectTask(tk.id)}
+                                    className="w-full text-left flex items-center justify-between gap-2 px-2.5 py-1.5 border hover:bg-white/10 cursor-pointer text-[11px]"
+                                    style={{ borderColor: cfg.border, backgroundColor: cfg.rootBg }}
+                                  >
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <span
+                                        className="w-2 h-2 rounded-full shrink-0"
+                                        style={{ backgroundColor: tvis.dot }}
+                                      />
+                                      <span className="font-semibold shrink-0">{tk.id}</span>
+                                      {tk.goal_id && (
+                                        <span
+                                          className="text-[9.5px] px-1 border shrink-0"
+                                          style={{ borderColor: cfg.border, color: cfg.textMuted }}
+                                        >
+                                          {tk.goal_id}
+                                        </span>
+                                      )}
+                                      <span className="font-sans-geek truncate">{tk.title}</span>
+                                    </div>
+                                    <span
+                                      className="text-[10px] px-1.5 border shrink-0"
+                                      style={{
+                                        backgroundColor: tvis.badgeBg,
+                                        color: tvis.badgeText,
+                                        borderColor: tvis.badgeBorder,
+                                      }}
+                                    >
+                                      {statusLabel(tk.effective_status)}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()
+                ) : nodeList.length === 0 ? (
                   <div
                     className="p-2.5 border border-dashed text-[11px] font-sans-geek"
                     style={{ borderColor: cfg.border, color: cfg.textMuted }}
@@ -1035,7 +1104,7 @@ export const ArchitectureDrawer: React.FC<Props> = ({
                     {t('archNoBoundNodes')}
                   </div>
                 ) : (
-                  <>
+                  <div className="space-y-2.5">
                     {/* Compact clickable node filter chips */}
                     <div className="flex flex-wrap gap-1.5">
                       {nodeList.map((ns) => {
@@ -1118,7 +1187,7 @@ export const ArchitectureDrawer: React.FC<Props> = ({
                         })}
                       </div>
                     )}
-                  </>
+                  </div>
                 )}
               </div>
             )}
