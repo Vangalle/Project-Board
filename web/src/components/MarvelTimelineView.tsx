@@ -54,9 +54,11 @@ interface RestEdge {
   baseT0: number;
 }
 
-const STEP_GAP = 344;
+const PHI = 1.6180339887;
+const STEP_GAP = 380;
 const PAD_LEFT = 212;
-const LANE_BAND = 236;
+const LANE_BAND = Math.round(STEP_GAP / PHI);          // 235px -> STEP_GAP / LANE_BAND ≈ φ (1.618)
+const GOLD_LOW = Math.round(STEP_GAP / (PHI * PHI));   // 145px -> sweeping φ² inner stagger tier
 const CARD_W = 248;
 const CARD_H = 148;
 const STEM_LEN = 26;
@@ -162,8 +164,9 @@ export const MarvelTimelineView: React.FC<Props> = ({
     return m;
   }, [timeline.branches, cfg.timelineColors]);
 
-  // Staggered organic multiverse layout ("参差美感"):
-  // Bold height variation across branches and nodes with smooth symmetric arcs & automatic collision-safe canvas bounds
+  // Golden-Ratio staggered multiverse layout (φ = 1.618):
+  // - Mainline stays completely horizontal & unwavering (zero jitter) as the calm central axis
+  // - Branches stagger across golden harmonic elevations (STEP_GAP/φ² ≈ 145px to ~295px) with smooth symmetric arcs
   const layout = useMemo(() => {
     const rawPos = new Map<string, { x: number; y: number; cardAbove: boolean }>();
     const slotUsed = new Map<string, number>();
@@ -173,32 +176,34 @@ export const MarvelTimelineView: React.FC<Props> = ({
     const baseTopPad = 56 + CARD_H + STEM_LEN + 24;
     const baseMainY = baseTopPad + upperTiers * LANE_BAND;
 
-    // Wide per-branch vertical stagger: stretches further outward (-76..+42px for upper, -42..+76px for lower)
-    // so branches live at vividly different elevations rather than mirrored rails
-    const getBranchMicroY = (laneIdx: number, branchName = ''): number => {
-      if (laneIdx === 0) return 0;
-      const h = hashUnit(`${artSeed}:lane:${branchName}:${laneIdx}`); // [-1, 1]
-      const isUpper = laneIdx % 2 === 1;
-      // Bias slightly outward so staggered tracks have dramatic layered height without crowding the spine
-      const outward = isUpper ? -1 : 1;
-      return Math.round(outward * 18 + h * 58);
-    };
-
-    const getBaseLaneY = (laneIdx: number, branchName = ''): number => {
-      if (laneIdx === 0) return baseMainY;
-      const microY = getBranchMicroY(laneIdx, branchName);
-      if (laneIdx % 2 === 1) {
-        const tier = (laneIdx + 1) / 2;
-        return baseMainY - tier * LANE_BAND + microY;
-      }
-      const tier = laneIdx / 2;
-      return baseMainY + tier * LANE_BAND + microY;
-    };
-
     const lane1Steps = new Set<number>();
+    const mainCardSideByStep = new Map<number, 'above' | 'below'>();
     for (const n of timeline.nodes) {
       if (n.lane_index === 1) lane1Steps.add(n.step);
     }
+    for (const n of timeline.nodes) {
+      if (n.lane_index === 0) {
+        mainCardSideByStep.set(n.step, !lane1Steps.has(n.step) ? 'above' : 'below');
+      }
+    }
+
+    // Golden-ratio staggered branch elevation:
+    // Alternates upper/lower bias around LANE_BAND (235px) between GOLD_LOW (145px) and ~292px
+    // so opposing branches naturally sit at contrasting golden elevations (never mirrored!)
+    const getBaseLaneY = (laneIdx: number, branchName = ''): number => {
+      if (laneIdx === 0) return baseMainY;
+      const isUpper = laneIdx % 2 === 1;
+      const tier = isUpper ? (laneIdx + 1) / 2 : laneIdx / 2;
+      const h = hashUnit(`${artSeed}:lane:${branchName}:${laneIdx}`); // [-1, 1]
+      // Seeded parity contrast so lane 1 & lane 2 differ visibly in height (~1:φ feel)
+      const parityFlip = (artSeed + laneIdx) % 2 === 0 ? 1 : -1;
+      const dist =
+        tier === 1
+          ? Math.round(LANE_BAND + parityFlip * 34 + h * 42)
+          : Math.round(tier * LANE_BAND + h * 46);
+      const clampedDist = Math.max(GOLD_LOW, dist);
+      return isUpper ? baseMainY - clampedDist : baseMainY + clampedDist;
+    };
 
     let minContentY = baseMainY - 40;
     let maxContentY = baseMainY + 40;
@@ -208,28 +213,21 @@ export const MarvelTimelineView: React.FC<Props> = ({
       const dup = slotUsed.get(key) || 0;
       slotUsed.set(key, dup + 1);
 
-      // Natural spacing & bold staggered height variation
-      const xJitter =
-        node.step === 0
-          ? 0
-          : Math.round(hashUnit(`${artSeed}:x:${node.id}`) * (node.lane_index === 0 ? 22 : 38));
+      // Mainline stays dead-level and steady (no drift/wobble); only branches stagger organically
+      let x = PAD_LEFT + node.step * STEP_GAP + dup * 88;
+      let y = baseMainY;
 
-      let yJitter = 0;
-      if (node.lane_index === 0) {
-        // Mainline breathes gently (±16px) while origin anchors the spine cleanly
-        yJitter = node.step === 0 ? 0 : Math.round(hashUnit(`${artSeed}:ym:${node.id}`) * 16);
-      } else {
-        // Branch nodes get pronounced staggered heights (±44px) for rich layered rhythm
-        yJitter = Math.round(hashUnit(`${artSeed}:yb:${node.id}`) * 44);
-      }
-
-      const x = PAD_LEFT + node.step * STEP_GAP + dup * 88 + xJitter;
-      let y = getBaseLaneY(node.lane_index, node.branch) + yJitter;
-
-      // Keep branch nodes cleanly clear of the main spine even at large stagger amplitudes
       if (node.lane_index > 0) {
+        const xJitter = Math.round(hashUnit(`${artSeed}:x:${node.id}`) * 34);
+        const yJitter = Math.round(hashUnit(`${artSeed}:yb:${node.id}`) * 38);
+        x += xJitter;
+        y = getBaseLaneY(node.lane_index, node.branch) + yJitter;
+
+        // Enforce golden minimum clearance from main spine & any same-side mainline card at this step
         const isUpper = node.lane_index % 2 === 1;
-        const minClearance = 92;
+        const mainCardOnSameSide =
+          mainCardSideByStep.get(node.step) === (isUpper ? 'above' : 'below');
+        const minClearance = mainCardOnSameSide ? 204 : GOLD_LOW;
         if (isUpper && y > baseMainY - minClearance) {
           y = baseMainY - minClearance;
         } else if (!isUpper && y < baseMainY + minClearance) {
