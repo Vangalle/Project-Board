@@ -56,7 +56,7 @@ interface RestEdge {
 
 const STEP_GAP = 344;
 const PAD_LEFT = 212;
-const LANE_BAND = 214;
+const LANE_BAND = 236;
 const CARD_W = 248;
 const CARD_H = 148;
 const STEM_LEN = 26;
@@ -162,28 +162,37 @@ export const MarvelTimelineView: React.FC<Props> = ({
     return m;
   }, [timeline.branches, cfg.timelineColors]);
 
-  // Organic non-uniform multiverse track layout:
-  // Keeps collision-free tracks while introducing subtle deterministic asymmetry so arcs aren't rigidly identical
+  // Staggered organic multiverse layout ("参差美感"):
+  // Bold height variation across branches and nodes with smooth symmetric arcs & automatic collision-safe canvas bounds
   const layout = useMemo(() => {
-    const pos = new Map<string, { x: number; y: number; cardAbove: boolean }>();
+    const rawPos = new Map<string, { x: number; y: number; cardAbove: boolean }>();
     const slotUsed = new Map<string, number>();
 
     const maxLane = Math.max(...timeline.branches.map((b) => b.lane_index), 0);
     const upperTiers = Math.ceil(maxLane / 2);
-    const lowerTiers = Math.floor(maxLane / 2);
-    const topPad = 52 + CARD_H + STEM_LEN + 20;
-    const mainY = topPad + upperTiers * LANE_BAND;
+    const baseTopPad = 56 + CARD_H + STEM_LEN + 24;
+    const baseMainY = baseTopPad + upperTiers * LANE_BAND;
 
-    const getLaneY = (laneIdx: number, branchName = ''): number => {
-      if (laneIdx === 0) return mainY;
-      // Subtle organic per-branch height variation (±24px) so tracks aren't mechanically mirrored
-      const microY = Math.round(hashUnit(`${artSeed}:lane:${branchName}:${laneIdx}`) * 24);
+    // Wide per-branch vertical stagger: stretches further outward (-76..+42px for upper, -42..+76px for lower)
+    // so branches live at vividly different elevations rather than mirrored rails
+    const getBranchMicroY = (laneIdx: number, branchName = ''): number => {
+      if (laneIdx === 0) return 0;
+      const h = hashUnit(`${artSeed}:lane:${branchName}:${laneIdx}`); // [-1, 1]
+      const isUpper = laneIdx % 2 === 1;
+      // Bias slightly outward so staggered tracks have dramatic layered height without crowding the spine
+      const outward = isUpper ? -1 : 1;
+      return Math.round(outward * 18 + h * 58);
+    };
+
+    const getBaseLaneY = (laneIdx: number, branchName = ''): number => {
+      if (laneIdx === 0) return baseMainY;
+      const microY = getBranchMicroY(laneIdx, branchName);
       if (laneIdx % 2 === 1) {
         const tier = (laneIdx + 1) / 2;
-        return mainY - tier * LANE_BAND + microY;
+        return baseMainY - tier * LANE_BAND + microY;
       }
       const tier = laneIdx / 2;
-      return mainY + tier * LANE_BAND + microY;
+      return baseMainY + tier * LANE_BAND + microY;
     };
 
     const lane1Steps = new Set<number>();
@@ -191,42 +200,80 @@ export const MarvelTimelineView: React.FC<Props> = ({
       if (n.lane_index === 1) lane1Steps.add(n.step);
     }
 
+    let minContentY = baseMainY - 40;
+    let maxContentY = baseMainY + 40;
+
     for (const node of timeline.nodes) {
       const key = `${node.step}:${node.lane_index}`;
       const dup = slotUsed.get(key) || 0;
       slotUsed.set(key, dup + 1);
 
-      // Subtle spacing & individual height rhythm while keeping cards cleanly separated
+      // Natural spacing & bold staggered height variation
       const xJitter =
         node.step === 0
           ? 0
-          : Math.round(hashUnit(`${artSeed}:x:${node.id}`) * (node.lane_index === 0 ? 18 : 30));
-      const yJitter =
-        node.lane_index === 0
-          ? Math.round(hashUnit(`${artSeed}:ym:${node.id}`) * 6)
-          : Math.round(hashUnit(`${artSeed}:yb:${node.id}`) * 16);
+          : Math.round(hashUnit(`${artSeed}:x:${node.id}`) * (node.lane_index === 0 ? 22 : 38));
+
+      let yJitter = 0;
+      if (node.lane_index === 0) {
+        // Mainline breathes gently (±16px) while origin anchors the spine cleanly
+        yJitter = node.step === 0 ? 0 : Math.round(hashUnit(`${artSeed}:ym:${node.id}`) * 16);
+      } else {
+        // Branch nodes get pronounced staggered heights (±44px) for rich layered rhythm
+        yJitter = Math.round(hashUnit(`${artSeed}:yb:${node.id}`) * 44);
+      }
 
       const x = PAD_LEFT + node.step * STEP_GAP + dup * 88 + xJitter;
-      const y = getLaneY(node.lane_index, node.branch) + yJitter;
+      let y = getBaseLaneY(node.lane_index, node.branch) + yJitter;
+
+      // Keep branch nodes cleanly clear of the main spine even at large stagger amplitudes
+      if (node.lane_index > 0) {
+        const isUpper = node.lane_index % 2 === 1;
+        const minClearance = 92;
+        if (isUpper && y > baseMainY - minClearance) {
+          y = baseMainY - minClearance;
+        } else if (!isUpper && y < baseMainY + minClearance) {
+          y = baseMainY + minClearance;
+        }
+      }
+
       const cardAbove =
         node.lane_index === 0
           ? !lane1Steps.has(node.step)
           : node.lane_index % 2 === 1;
 
-      pos.set(node.id, { x, y, cardAbove });
+      rawPos.set(node.id, { x, y, cardAbove });
+
+      const topEdge = cardAbove ? y - STEM_LEN - CARD_H : y - 28;
+      const bottomEdge = cardAbove ? y + 28 : y + STEM_LEN + CARD_H;
+      if (topEdge < minContentY) minContentY = topEdge;
+      if (bottomEdge > maxContentY) maxContentY = bottomEdge;
     }
 
+    // Shift entire vertical frame dynamically so no staggered card ever clips at top or bottom
+    const desiredTop = 64;
+    const yShift = desiredTop - minContentY;
+    const mainY = baseMainY + yShift;
+
+    const pos = new Map<string, { x: number; y: number; cardAbove: boolean }>();
+    rawPos.forEach((p, id) => {
+      pos.set(id, { x: p.x, y: p.y + yShift, cardAbove: p.cardAbove });
+    });
+
+    const getLaneY = (laneIdx: number, branchName = ''): number => {
+      return getBaseLaneY(laneIdx, branchName) + yShift;
+    };
+
     const totalSteps = Math.max(timeline.max_step + 1, 3);
-    const deepestY = mainY + lowerTiers * LANE_BAND;
-    const bottomExtra = lowerTiers > 0 || lane1Steps.size > 0 ? STEM_LEN + CARD_H + 64 : 116;
+    const height = Math.max(520, Math.ceil(maxContentY + yShift + 56));
 
     return {
       pos,
       mainY,
       getLaneY,
       totalSteps,
-      width: PAD_LEFT + (totalSteps - 1) * STEP_GAP + CARD_W / 2 + 140,
-      height: deepestY + bottomExtra,
+      width: PAD_LEFT + (totalSteps - 1) * STEP_GAP + CARD_W / 2 + 160,
+      height,
     };
   }, [timeline, artSeed]);
 
