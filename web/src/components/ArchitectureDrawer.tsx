@@ -5,10 +5,12 @@ import {
   ChevronUp,
   Code2,
   Eye,
+  Fullscreen,
   Maximize2,
   Minimize2,
   Network,
   Palette,
+  PanelRight,
   Plus,
   Save,
   Trash2,
@@ -147,6 +149,7 @@ export const ArchitectureDrawer: React.FC<Props> = ({
   const [activeId, setActiveId] = useState<string>(architectures[0]?.id || '');
   const [mode, setMode] = useState<'view' | 'edit'>('view');
   const [wide, setWide] = useState(false);
+  const [centered, setCentered] = useState(false);
   const [colorSync, setColorSync] = useState(true);
   const [zoom, setZoom] = useState(1);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -477,19 +480,39 @@ export const ArchitectureDrawer: React.FC<Props> = ({
   };
 
   return (
-    <div
-      className={`fixed top-14 right-3 bottom-3 z-40 border shadow-2xl flex flex-col font-mono-geek transition-all duration-200 ${
-        wide ? 'w-[860px] max-w-[95vw]' : 'w-[580px] max-w-[92vw]'
-      }`}
-      style={{
-        backgroundColor: cfg.panelBg,
-        borderColor: cfg.borderStrong,
-        color: cfg.textPrimary,
-        boxShadow: cfg.isLight
-          ? '0 16px 48px rgba(17,17,20,0.18)'
-          : '0 20px 60px rgba(0,0,0,0.72)',
-      }}
-    >
+    <>
+      {centered && (
+        <div
+          className="fixed inset-0 z-40 transition-opacity duration-200"
+          style={{
+            backgroundColor: cfg.isLight ? 'rgba(17,17,20,0.28)' : 'rgba(0,0,0,0.58)',
+            backdropFilter: 'blur(2px)',
+          }}
+          onClick={() => setCentered(false)}
+          aria-hidden="true"
+        />
+      )}
+      <div
+        className={`fixed z-40 border shadow-2xl flex flex-col font-mono-geek transition-all duration-200 ${
+          centered
+            ? 'top-[7.5%] right-[7.5%] bottom-[7.5%] w-[85%] max-w-[85%]'
+            : wide
+              ? 'top-14 right-3 bottom-3 w-[860px] max-w-[95vw]'
+              : 'top-14 right-3 bottom-3 w-[580px] max-w-[92vw]'
+        }`}
+        style={{
+          backgroundColor: cfg.panelBg,
+          borderColor: cfg.borderStrong,
+          color: cfg.textPrimary,
+          boxShadow: cfg.isLight
+            ? centered
+              ? '0 24px 72px rgba(17,17,20,0.26)'
+              : '0 16px 48px rgba(17,17,20,0.18)'
+            : centered
+              ? '0 28px 88px rgba(0,0,0,0.85)'
+              : '0 20px 60px rgba(0,0,0,0.72)',
+        }}
+      >
       {/* Floating Header */}
       <div
         className="shrink-0 flex items-center justify-between gap-2 px-3.5 py-2.5 border-b"
@@ -518,12 +541,29 @@ export const ArchitectureDrawer: React.FC<Props> = ({
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
-            onClick={() => setWide((v) => !v)}
+            onClick={() => {
+              setCentered(false);
+              setWide((v) => !v);
+            }}
             className="p-1 border hover:bg-white/10 cursor-pointer"
             style={{ borderColor: cfg.border, color: cfg.textSecondary }}
             title={t('archExpandWidth')}
           >
             {wide ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => setCentered((v) => !v)}
+            className="p-1 border hover:bg-white/10 cursor-pointer"
+            style={{
+              borderColor: centered ? cfg.accent : cfg.border,
+              backgroundColor: centered ? cfg.accentSoft : undefined,
+              color: centered ? cfg.accentText : cfg.textSecondary,
+            }}
+            title={t('archToggleCenter')}
+            aria-pressed={centered}
+          >
+            {centered ? <PanelRight className="w-3.5 h-3.5" /> : <Fullscreen className="w-3.5 h-3.5" />}
           </button>
           <button
             type="button"
@@ -1194,6 +1234,7 @@ export const ArchitectureDrawer: React.FC<Props> = ({
           </div>
         </div>
       )}
-    </div>
+      </div>
+    </>
   );
 };
